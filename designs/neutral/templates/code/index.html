@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Code</title>
+    <link rel="stylesheet" href="../../colors_and_type.css" />
+    <link rel="stylesheet" href="../../slides.css" />
+  </head>
+  <body>
+    <div class="slide slide-content">
+      <div class="eyebrow">Section · Subsection</div>
+      <h2>What the code does</h2>
+      <div class="lead">The takeaway the code proves, in one line.</div>
+      <pre class="code-block fill"><span class="cm"># only the lines that carry the point</span>
+<span class="kw">df</span> = spark.<span class="fn">readStream</span>.<span class="fn">table</span>(<span class="str">"events"</span>)
+<span class="kw">df</span>.<span class="fn">writeStream</span>.<span class="fn">toTable</span>(<span class="str">"events_clean"</span>)</pre>
+    </div>
+  </body>
+</html>

@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Streaming at Acme</title>
+  <style>
+:root {
+  --brand-navy: #0F172A;
+  --brand-accent: #2563EB;
+  --brand-light: #F9F7F4;
+  --brand-green: #16A34A;
+  --font-sans: 'Fixture Sans', system-ui, sans-serif;
+}
+body { font-family: var(--font-sans); background: #E4E2DD; margin: 0; }
+.slide { width: 1280px; height: 720px; position: relative; overflow: hidden; background: var(--brand-light); color: var(--brand-navy); }
+.slide-cover { background: var(--brand-navy); color: #fff; }
+.slide h1 { font-size: 56px; margin: 0; padding: 220px 96px 0; }
+.slide h2 { font-size: 40px; margin: 0; padding: 64px 96px 16px; }
+.slide ul { margin: 0 96px; font-size: 24px; }
+.accent { color: var(--brand-accent); }
+.speaker-notes { display: none; }
+  </style>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body>
+<div class="slide slide-cover" data-src="genie:space-42"><h1>Streaming at <span class="accent">Acme</span></h1></div>
+<div class="slide"><h2>Why now</h2><ul><li>Fraud costs grow with latency</li><li>Batch windows miss the moment</li></ul><img src="images/dot.png" alt="" data-src="images/dot.png" width="40" height="40">
+<div class="speaker-notes">Keep this one short.</div></div>
+<div class="slide"><h2>Throughput</h2><canvas id="chart-throughput" width="800" height="400" data-src="sql:SELECT hour, events FROM stream_metrics"></canvas></div>
+<div class="slide"><h2>Next steps</h2><ul><li>Pilot on <span class="accent">one</span> pipeline</li></ul></div>
+<script id="speaker-notes" type="application/json">["Open with the Acme fraud story.", "", "Point at the peak <at 9am> & pause.", "Ask for the pilot owner."]</script>
+<script>
+(function () {
+  var el = document.getElementById("chart-throughput");
+  if (!el || !window.Chart) return;
+  new Chart(el, { type: "bar", data: { labels: ["9", "10", "11"], datasets: [{ data: [12, 19, 7] }] } });
+})();
+</script>
+</body>
+</html>

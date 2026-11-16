@@ -1,0 +1,316 @@
+{
+  "name": "Neutral",
+  "namespace": "NeutralSlides",
+  "version": "2026.09.1",
+  "description": "Unbranded 1280x720 slides on system fonts, for a deck that should carry no brand.",
+  "source": "hand-authored",
+  "globalCssPaths": ["colors_and_type.css", "slides.css"],
+  "tokens": [
+    { "name": "--gray-50", "value": "#f8fafc", "kind": "color", "definedIn": "colors_and_type.css" },
+    { "name": "--gray-100", "value": "#f1f5f9", "kind": "color", "definedIn": "colors_and_type.css" },
+    { "name": "--gray-200", "value": "#e2e8f0", "kind": "color", "definedIn": "colors_and_type.css" },
+    { "name": "--gray-300", "value": "#cbd5e1", "kind": "color", "definedIn": "colors_and_type.css" },
+    { "name": "--gray-400", "value": "#94a3b8", "kind": "color", "definedIn": "colors_and_type.css" },
+    { "name": "--gray-500", "value": "#64748b", "kind": "color", "definedIn": "colors_and_type.css" },
+    { "name": "--gray-600", "value": "#475569", "kind": "color", "definedIn": "colors_and_type.css" },
+    { "name": "--gray-800", "value": "#1e293b", "kind": "color", "definedIn": "colors_and_type.css" },
+    { "name": "--gray-900", "value": "#0f172a", "kind": "color", "definedIn": "colors_and_type.css" },
+    { "name": "--blue-500", "value": "#3b82f6", "kind": "color", "definedIn": "colors_and_type.css" },
+    { "name": "--blue-600", "value": "#2563eb", "kind": "color", "definedIn": "colors_and_type.css" },
+    { "name": "--green-600", "value": "#16a34a", "kind": "color", "definedIn": "colors_and_type.css" },
+    { "name": "--green-800", "value": "#166534", "kind": "color", "definedIn": "colors_and_type.css" },
+    { "name": "--amber-500", "value": "#f59e0b", "kind": "color", "definedIn": "colors_and_type.css" },
+    { "name": "--red-600", "value": "#dc2626", "kind": "color", "definedIn": "colors_and_type.css" },
+    { "name": "--red-800", "value": "#991b1b", "kind": "color", "definedIn": "colors_and_type.css" },
+    { "name": "--violet-600", "value": "#7c3aed", "kind": "color", "definedIn": "colors_and_type.css" },
+    { "name": "--white", "value": "#ffffff", "kind": "color", "definedIn": "colors_and_type.css" },
+    { "name": "--deck-backdrop", "value": "var(--gray-200)", "kind": "color", "definedIn": "colors_and_type.css" },
+    { "name": "--slide-bg", "value": "var(--white)", "kind": "color", "definedIn": "colors_and_type.css" },
+    { "name": "--slide-bg-inverse", "value": "var(--gray-900)", "kind": "color", "definedIn": "colors_and_type.css" },
+    { "name": "--surface", "value": "var(--gray-50)", "kind": "color", "definedIn": "colors_and_type.css" },
+    { "name": "--surface-muted", "value": "var(--gray-100)", "kind": "color", "definedIn": "colors_and_type.css" },
+    { "name": "--text", "value": "var(--gray-800)", "kind": "color", "definedIn": "colors_and_type.css" },
+    { "name": "--text-muted", "value": "var(--gray-600)", "kind": "color", "definedIn": "colors_and_type.css" },
+    { "name": "--text-subtle", "value": "var(--gray-500)", "kind": "color", "definedIn": "colors_and_type.css" },
+    { "name": "--text-inverse", "value": "var(--white)", "kind": "color", "definedIn": "colors_and_type.css" },
+    { "name": "--text-inverse-muted", "value": "var(--gray-300)", "kind": "color", "definedIn": "colors_and_type.css" },
+    { "name": "--heading", "value": "var(--gray-900)", "kind": "color", "definedIn": "colors_and_type.css" },
+    { "name": "--accent", "value": "var(--blue-600)", "kind": "color", "definedIn": "colors_and_type.css" },
+    { "name": "--accent-strong", "value": "var(--blue-600)", "kind": "color", "definedIn": "colors_and_type.css" },
+    { "name": "--accent-contrast", "value": "var(--white)", "kind": "color", "definedIn": "colors_and_type.css" },
+    { "name": "--line", "value": "var(--gray-200)", "kind": "color", "definedIn": "colors_and_type.css" },
+    { "name": "--positive", "value": "var(--green-600)", "kind": "color", "definedIn": "colors_and_type.css" },
+    { "name": "--negative", "value": "var(--red-600)", "kind": "color", "definedIn": "colors_and_type.css" },
+    { "name": "--code-bg", "value": "var(--gray-900)", "kind": "color", "definedIn": "colors_and_type.css" },
+    { "name": "--code-text", "value": "#e2e8f0", "kind": "color", "definedIn": "colors_and_type.css" },
+    { "name": "--code-keyword", "value": "#93c5fd", "kind": "color", "definedIn": "colors_and_type.css" },
+    { "name": "--code-string", "value": "#86efac", "kind": "color", "definedIn": "colors_and_type.css" },
+    { "name": "--code-function", "value": "#fcd34d", "kind": "color", "definedIn": "colors_and_type.css" },
+    { "name": "--code-comment", "value": "var(--gray-400)", "kind": "color", "definedIn": "colors_and_type.css" },
+    { "name": "--chart-1", "value": "var(--blue-600)", "kind": "color", "definedIn": "colors_and_type.css" },
+    { "name": "--chart-2", "value": "var(--green-600)", "kind": "color", "definedIn": "colors_and_type.css" },
+    { "name": "--chart-3", "value": "var(--amber-500)", "kind": "color", "definedIn": "colors_and_type.css" },
+    { "name": "--chart-4", "value": "var(--violet-600)", "kind": "color", "definedIn": "colors_and_type.css" },
+    { "name": "--chart-5", "value": "var(--gray-500)", "kind": "color", "definedIn": "colors_and_type.css" },
+    { "name": "--track-1", "value": "var(--blue-600)", "kind": "color", "definedIn": "colors_and_type.css" },
+    { "name": "--track-2", "value": "var(--gray-500)", "kind": "color", "definedIn": "colors_and_type.css" },
+    { "name": "--track-3", "value": "var(--violet-600)", "kind": "color", "definedIn": "colors_and_type.css" },
+    { "name": "--caution", "value": "var(--amber-500)", "kind": "color", "definedIn": "colors_and_type.css" },
+    { "name": "--emphasis", "value": "var(--gray-900)", "kind": "color", "definedIn": "colors_and_type.css" },
+    { "name": "--accent-text", "value": "var(--blue-600)", "kind": "color", "definedIn": "colors_and_type.css" },
+    {
+      "name": "--font-sans",
+      "value": "system-ui, -apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+      "kind": "font",
+      "definedIn": "colors_and_type.css"
+    },
+    {
+      "name": "--font-mono",
+      "value": "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+      "kind": "font",
+      "definedIn": "colors_and_type.css"
+    },
+    { "name": "--fs-display", "value": "64px", "kind": "font", "definedIn": "colors_and_type.css" },
+    { "name": "--fs-title", "value": "56px", "kind": "font", "definedIn": "colors_and_type.css" },
+    { "name": "--fs-heading", "value": "40px", "kind": "font", "definedIn": "colors_and_type.css" },
+    { "name": "--fs-subheading", "value": "20px", "kind": "font", "definedIn": "colors_and_type.css" },
+    { "name": "--fs-body", "value": "16px", "kind": "font", "definedIn": "colors_and_type.css" },
+    { "name": "--fs-small", "value": "15px", "kind": "font", "definedIn": "colors_and_type.css" },
+    { "name": "--fs-label", "value": "14px", "kind": "font", "definedIn": "colors_and_type.css" },
+    { "name": "--fs-caption", "value": "13px", "kind": "font", "definedIn": "colors_and_type.css" },
+    { "name": "--fs-lead", "value": "20px", "kind": "font", "definedIn": "colors_and_type.css" },
+    { "name": "--fs-card-heading", "value": "17px", "kind": "font", "definedIn": "colors_and_type.css" },
+    { "name": "--fs-badge", "value": "12px", "kind": "font", "definedIn": "colors_and_type.css" },
+    { "name": "--slide-pad-x", "value": "96px", "kind": "spacing", "definedIn": "colors_and_type.css" },
+    { "name": "--slide-pad-y", "value": "72px", "kind": "spacing", "definedIn": "colors_and_type.css" },
+    { "name": "--radius", "value": "12px", "kind": "spacing", "definedIn": "colors_and_type.css" },
+    { "name": "--radius-sm", "value": "8px", "kind": "spacing", "definedIn": "colors_and_type.css" },
+    { "name": "--radius-card", "value": "10px", "kind": "spacing", "definedIn": "colors_and_type.css" },
+    {
+      "name": "--shadow-sm",
+      "value": "0 1px 2px rgba(15, 23, 42, 0.06), 0 1px 3px rgba(15, 23, 42, 0.08)",
+      "kind": "shadow",
+      "definedIn": "colors_and_type.css"
+    },
+    {
+      "name": "--shadow-md",
+      "value": "0 2px 6px rgba(15, 23, 42, 0.08), 0 8px 20px rgba(15, 23, 42, 0.08)",
+      "kind": "shadow",
+      "definedIn": "colors_and_type.css"
+    },
+    {
+      "name": "--shadow-lg",
+      "value": "0 8px 24px rgba(15, 23, 42, 0.1), 0 24px 48px rgba(15, 23, 42, 0.1)",
+      "kind": "shadow",
+      "definedIn": "colors_and_type.css"
+    },
+    { "name": "--motion-duration", "value": "450ms", "kind": "spacing", "definedIn": "colors_and_type.css" },
+    {
+      "name": "--motion-ease",
+      "value": "cubic-bezier(0.2, 0.7, 0.2, 1)",
+      "kind": "spacing",
+      "definedIn": "colors_and_type.css"
+    },
+    { "name": "--motion-distance", "value": "12px", "kind": "spacing", "definedIn": "colors_and_type.css" },
+    { "name": "--motion-stagger", "value": "90ms", "kind": "spacing", "definedIn": "colors_and_type.css" },
+    { "name": "--motion-dim", "value": "0.32", "kind": "spacing", "definedIn": "colors_and_type.css" },
+    { "name": "--morph-duration", "value": "750ms", "kind": "spacing", "definedIn": "colors_and_type.css" }
+  ],
+  "templates": [
+    {
+      "name": "Cover",
+      "description": "Opening slide: the deck title with one accent word and a one-line promise.",
+      "entryPath": "templates/cover/index.html"
+    },
+    {
+      "name": "Section",
+      "description": "Section divider on the inverse ground with an accent base bar.",
+      "entryPath": "templates/section/index.html"
+    },
+    {
+      "name": "Subsection divider",
+      "description": "Opens a subsection: lighter than a section divider, on the slide ground, naming the section it belongs to.",
+      "entryPath": "templates/subsection/index.html"
+    },
+    {
+      "name": "Agenda",
+      "description": "The deck's sections as numbered items, built from deck.json structure: one .agenda-item per section, in order, with its subsections.",
+      "entryPath": "templates/agenda/index.html"
+    },
+    {
+      "name": "Content",
+      "description": "The workhorse: eyebrow, a short topic title with the point in a lead line, supporting points down the left and one claim on the right.",
+      "entryPath": "templates/content/index.html"
+    },
+    {
+      "name": "Card grid",
+      "description": "A title, one lead line and three numbered cards whose short labelled rows share the card's height, so the cards fill the slide.",
+      "entryPath": "templates/card-grid/index.html"
+    },
+    {
+      "name": "Parallel tracks",
+      "description": "Two paths side by side with the same design, labels and order, each in its track colour, with the cases each one applies to.",
+      "entryPath": "templates/parallel-tracks/index.html"
+    },
+    {
+      "name": "Two column",
+      "description": "Two parallel cards under one title, each with a heading and short points.",
+      "entryPath": "templates/two-column/index.html"
+    },
+    {
+      "name": "Flow",
+      "description": "A flow diagram in HTML: boxes with a product icon above the name, arrows labelled with what moves along them, and a group around the parts it contains. Its text stays editable in PowerPoint.",
+      "entryPath": "templates/flow/index.html"
+    },
+    {
+      "name": "Flow with a loop",
+      "description": "A flow that loops back: the flow's boxes and labelled arrows, and a return arrow under them from one box back to an earlier one, labelled with what comes back. Drawn with borders, so its lines stay shapes in PowerPoint.",
+      "entryPath": "templates/flow-loop/index.html"
+    },
+    {
+      "name": "Architecture lanes",
+      "description": "A reference architecture in HTML: labelled columns of parts (sources, ingest, process, serve) joined by labelled links that fan in and out, a group around a chain of steps, and bands under the lanes for what spans them. Its text stays editable in PowerPoint.",
+      "entryPath": "templates/architecture/index.html"
+    },
+    {
+      "name": "Steps",
+      "description": "An ordered procedure down the slide: three to five numbered steps, each a name and one line, with a card beside it on where the steps lead.",
+      "entryPath": "templates/steps/index.html"
+    },
+    {
+      "name": "Timeline",
+      "description": "Milestones left to right on one line: three to five dated marks, each over a card of what lands then, with the current one marked.",
+      "entryPath": "templates/timeline/index.html"
+    },
+    {
+      "name": "Comparison",
+      "description": "Two options compared side by side with the same rows, so the reader can scan across.",
+      "entryPath": "templates/comparison/index.html"
+    },
+    {
+      "name": "Pros and cons",
+      "description": "Two option cards with the same design, each listing what it does well and what it costs, marked with a check or a cross.",
+      "entryPath": "templates/pros-cons/index.html"
+    },
+    {
+      "name": "Decision table",
+      "description": "Options across, criteria down, with the recommended option's column marked: at most five rows, four columns and about 20 words a cell.",
+      "entryPath": "templates/decision-table/index.html"
+    },
+    {
+      "name": "Data table",
+      "description": "A plain table of figures: a label for each row, and numeric columns right-aligned in tabular figures so the digits line up. No status column and no recommended column.",
+      "entryPath": "templates/data-table/index.html"
+    },
+    {
+      "name": "Matrix",
+      "description": "A 2x2 between two labelled axes: four quadrant cards placing options or cases, with the quadrant that matters most as the one navy card.",
+      "entryPath": "templates/matrix/index.html"
+    },
+    {
+      "name": "Caveat",
+      "description": "A limit or caveat inside the slide's structure: a caution card beside the cards it qualifies, never a footnote.",
+      "entryPath": "templates/caveat/index.html"
+    },
+    {
+      "name": "Metric strip",
+      "description": "Two to four big numbers, each with what it counts and, under a rule, how it was measured, in editable text rather than a chart.",
+      "entryPath": "templates/metric-strip/index.html"
+    },
+    {
+      "name": "One big number",
+      "description": "One number that carries the slide, with what it counts and how it was measured, beside up to three facts that back it.",
+      "entryPath": "templates/hero-metric/index.html"
+    },
+    {
+      "name": "Bento",
+      "description": "One large tile that carries the point (a result or a number) with four smaller tiles of what made it: an asymmetric grid for a mix of content.",
+      "entryPath": "templates/bento/index.html"
+    },
+    {
+      "name": "Before and after",
+      "description": "The current state and the target side by side: two cards with the same rows, labelled Before and After.",
+      "entryPath": "templates/before-after/index.html"
+    },
+    {
+      "name": "From and to",
+      "description": "Before and after as rows: each row reads across from how it works today to how it works after the change, so the reader compares one aspect at a time.",
+      "entryPath": "templates/from-to/index.html"
+    },
+    {
+      "name": "Code",
+      "description": "A takeaway title and lead line above at most 12 to 15 lines of highlighted code.",
+      "entryPath": "templates/code/index.html"
+    },
+    {
+      "name": "Code with callouts",
+      "description": "Code on the left; on the right, two or three numbered notes that point at its lines and one line on why it matters.",
+      "entryPath": "templates/code-callout/index.html"
+    },
+    {
+      "name": "Test or proof",
+      "description": "What was run and what it showed, side by side. The evidence itself (notebook, job, ticket) goes in the deck's references with deck refs add --internal, never on the slide.",
+      "entryPath": "templates/proof/index.html"
+    },
+    {
+      "name": "Chart",
+      "description": "One chart with one takeaway in the lead line; the chart takes the rest of the slide.",
+      "entryPath": "templates/chart/index.html"
+    },
+    {
+      "name": "Quote",
+      "description": "A customer or expert in their own words, large beside an accent rule, with who said it: a light slide to set between dense ones.",
+      "entryPath": "templates/quote/index.html"
+    },
+    {
+      "name": "Appendix divider",
+      "description": "Opens the appendix, the sections marked appendix in deck.json structure; their slides' eyebrows read Appendix · Section.",
+      "entryPath": "templates/appendix/index.html"
+    },
+    {
+      "name": "Closing",
+      "description": "Takeaways and next steps that close the argument.",
+      "entryPath": "templates/closing/index.html"
+    }
+  ],
+  "themes": [
+    {
+      "name": "light",
+      "description": "White slides, dark text and one blue accent.",
+      "tokens": {},
+      "label": "Light",
+      "default": true
+    },
+    {
+      "name": "dark",
+      "description": "Dark slides with light text.",
+      "tokens": {
+        "--deck-backdrop": "#020617",
+        "--slide-bg": "var(--gray-900)",
+        "--slide-bg-inverse": "#020617",
+        "--surface": "var(--gray-800)",
+        "--surface-muted": "var(--gray-800)",
+        "--text": "var(--gray-200)",
+        "--text-muted": "var(--gray-300)",
+        "--text-subtle": "var(--gray-500)",
+        "--heading": "var(--white)",
+        "--line": "var(--gray-600)",
+        "--accent": "var(--blue-500)",
+        "--accent-strong": "var(--blue-500)",
+        "--accent-contrast": "var(--gray-900)",
+        "--accent-text": "var(--blue-500)"
+      },
+      "label": "Dark"
+    }
+  ],
+  "fonts": [],
+  "brandFonts": [],
+  "cards": [],
+  "components": [],
+  "startingPoints": [],
+  "deck": {
+    "frame": { "width": 1280, "height": 720 },
+    "starterTemplates": ["cover", "content"],
+    "sampleTemplate": "content"
+  }
+}

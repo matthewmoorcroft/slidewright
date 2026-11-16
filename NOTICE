@@ -1,0 +1,31 @@
+slidewright (working name)
+This repository is a slide-specific fork of Lavish Editor, extended to build, review and present
+slide decks. It installs the `slidewright` command, not `lavish-axi`, and is not affiliated with
+or endorsed by the Lavish Editor project.
+
+Lavish Editor (lavish-axi)
+  https://github.com/kunchenguid/lavish-axi, forked at release 0.1.79.
+  Copyright (c) 2026 Kun Chen. MIT License; see LICENSE, which continues to apply to this
+  repository. Third-party software bundled by Lavish is listed in THIRD-PARTY-NOTICES.md.
+
+lavish-slides-axi (the slide engine)
+  Merged into slides/ with its history (subtree merge of feature/v1-tellr-core at 42d6c65).
+  The standalone slide engine this fork absorbs; same owner as this fork.
+
+tellr (robertwhiffin/ai-slide-generator)
+  https://github.com/robertwhiffin/ai-slide-generator, read at commit 40d5e60.
+  Its README states Apache License 2.0; the repository has no LICENSE file at that commit.
+  This repository re-implements, in its own words and code, tellr's composable prompt-module
+  structure, its EDIT / ADD / EXPAND edit-operation contract, its slide content-hash
+  normalisation, its 1280x720 <div class="slide"> frame rules, and its design-system bundle
+  importer rules (slides/src/prompt-modules.js, apply.js, slide-hash.js, design-packs.js).
+  No tellr prompt text or source code is copied. Only interface names kept identical for
+  compatibility are shared: <slide-context>, the EDIT / ADD / EXPAND operation names,
+  <script data-slide-scripts>, "// Canvas: <id>", _ds_manifest.json and colors_and_type.css.
+  The PowerPoint export (slides/src/pptx-extract.js, pptx-build.js) is this repository's own
+  DOM-to-PowerPoint mapping, written after reading tellr's exporter for its approach only; no tellr
+  exporter code is copied. `deck import-tellr` (slides/src/import-tellr.js) reads tellr's HTML
+  export format, including its <script id="speaker-notes" type="application/json"> notes array.
+
+Claude Design design-system bundle format
+  designs/ follows the bundle layout that Claude Design exports and tellr imports.

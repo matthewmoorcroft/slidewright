@@ -1,0 +1,206 @@
+# slidewright
+
+Build, review, present and export slide decks with your AI agent. You ask Claude Code or Codex for a deck, comment on the slides in your browser, and the agent applies each round of comments. Then you present it full screen or export it to PDF, PowerPoint or Google Slides. Everything runs on your machine; a deck is a folder of HTML and JSON files with its own history.
+
+## Install
+
+You need:
+
+- **Node.js 22 or newer.**
+- **pnpm.** Run `corepack enable` (it ships with Node), or `brew install pnpm`.
+- **Google Chrome.** `deck check`, PDF and PowerPoint export, and the Present window use it.
+
+Then:
+
+```sh
+git clone https://github.com/matthewmoorcroft/slidewright.git
+cd slidewright
+pnpm install
+pnpm run install-cli
+```
+
+`install-cli` puts a small `slidewright` launcher in `~/.local/bin` that runs this checkout. If that folder is not on your `PATH`, it prints the line to add to your shell configuration. Use `pnpm run install-cli -- --bin-dir <folder>` for another folder, and `node scripts/install-cli.js --uninstall` to remove it.
+
+To update later, run `git pull && pnpm install` in the checkout.
+
+**Connect your agent** once:
+
+```sh
+slidewright setup hooks
+```
+
+This tells Claude Code, Codex, OpenCode and GitHub Copilot CLI about slidewright when a session starts. Restart the agent afterwards. For VS Code, Cursor or the Copilot CLI plugin list, run `slidewright setup plugin` instead.
+
+**Google Slides (optional).** Export to Google Slides and import from a Google Slides link use your own Google login. Sign in once with the [Google Cloud CLI](https://cloud.google.com/sdk/docs/install) (`brew install --cask google-cloud-sdk`):
+
+```sh
+gcloud auth application-default login --scopes=openid,https://www.googleapis.com/auth/userinfo.email,https://www.googleapis.com/auth/cloud-platform,https://www.googleapis.com/auth/drive.file,https://www.googleapis.com/auth/drive.readonly
+```
+
+`drive.file` lets slidewright create the new private copy in your Drive; `drive.readonly` lets it read a deck you import from a link. Without a login, export still writes the `.pptx` and says so.
+
+## Your first deck
+
+1. In Claude Code or Codex, ask: _"Use slidewright to make a six-slide deck about &lt;topic&gt; and open it for review."_
+2. The deck opens in your browser. Click any text or element, write a comment and press **Send to Agent**. The agent applies the round and the page reloads with the change.
+3. **Present** in the top bar plays the deck full screen (P opens the presenter view). Its toolbar only presents: motion is set on the Edit page and exports on the Export page, and **Close** (or Esc) ends the presentation and leaves you on Edit. **Export** makes a PDF or PowerPoint file, or a Google Slides copy.
+
+Without an agent, run `slidewright` to open the library and use **New deck**. For a finished example, open [`examples/cleaner-air`](examples/cleaner-air/README.md), a 17-slide deck with charts, an architecture diagram and the pack's main layouts.
+
+## Use with an AI agent
+
+After `slidewright setup hooks` (see Install), ask in plain language. For example:
+
+- "Use slidewright to make an eight-slide product update from `materials/brief.md`."
+- "Open this deck for review and wait for my comments."
+- "Apply the latest review round, check the deck, and prepare it to present."
+
+slidewright does not run an agent itself. Keep your agent session open while reviewing so it can receive and apply each round.
+
+## Use the app
+
+Run:
+
+```sh
+slidewright
+```
+
+This opens the deck library in your browser.
+
+1. **Create or open a deck.** New deck can start with starter slides, queue a first draft from a prompt, or import content from PowerPoint or a Google Slides link.
+2. **Edit and review.** The Edit page lets you change text, move or duplicate slides, skip slides, turn a slide's motion off or on and preview it, and send comments to the agent. The agent listens with `slidewright deck poll <deck>` and saves each review round before applying it.
+3. **Present.** The Present page runs the current deck in a dedicated presentation window or browser tab, with presenter notes and skipped slides handled automatically.
+4. **Export.** The Export page creates PDF and PowerPoint files in the deck's `exports/` folder. Google Slides export creates a new private file in your Drive using your own Google login.
+
+The library also provides deck history, trash, design packs, and quick links to Edit, Present, and Export.
+
+## Use the command line
+
+These are the commands most people need:
+
+```sh
+slidewright deck new talks/demo --title "Quarterly review" --design neutral
+slidewright deck review talks/demo
+slidewright deck poll talks/demo
+slidewright deck check talks/demo
+slidewright deck present talks/demo
+slidewright deck export talks/demo --pdf
+slidewright deck export talks/demo --pptx
+```
+
+`deck check` measures every slide in Chrome and checks it against the deck's rules. It exits 0 when the deck passes, 4 when it finds errors, and 5 when it could not measure the slides at all (usually no Chrome). A brand-new deck exits 4 until you replace the starter slides' sample text; that is expected.
+
+Useful direct edits:
+
+```sh
+slidewright deck slide duplicate talks/demo 3
+slidewright deck slide move talks/demo 4 --after 1
+slidewright deck slide skip talks/demo 6
+slidewright deck slide play talks/demo 5 still
+slidewright deck motion talks/demo off
+```
+
+**Numbers from a data file.** A deck can take its figures from a JSON file so they stay in step with the source. Add `"values": "materials/values.json"` to the deck's `deck.json`, bind a number on a slide as `<span data-value="cost.month">USD 1,250</span>`, then:
+
+```sh
+slidewright deck values talks/demo           # each value, the slides that show it, and what is out of date
+slidewright deck values refresh talks/demo   # rewrite the out-of-date numbers (snapshots first)
+```
+
+**Slides that move.** A slide that explains a process can build step by step while you present. When an agent drafts or revises a deck, it builds explainer slides (an architecture, a flow, ordered steps, state that changes over time, a before and after) step by step by default, and names them in its reply so you can press **Off** on any; the `architecture` template already builds lane by lane. Mark the parts in the order they arrive; the deck file stays the finished slide, so the Edit page, `deck check` and every export see the whole thing:
+
+```html
+<div class="lane" data-step="1">…</div>
+<!-- arrives at step 1 -->
+<div class="lane-link" data-step="2" data-effect="draw">…</div>
+<!-- rise (default), fade, draw, draw-down, grow, slide-out -->
+<div class="row" data-step="1" data-step-out="3">…</div>
+<!-- on the slide for steps 1 and 2 only -->
+```
+
+In Present, → / space / a clicker walk the steps before the next slide, ← steps back and lands on the finished previous slide, and the presenter view shows "step 2 of 5" with the next step in its preview. A scene can change with the step in plain CSS: the slide carries `data-step-now` and `data-before` (the steps still to come), so `#slide-4[data-before~="3"] .marker { left: 40% }` places something until step 3. `data-spotlight` on a slide settles earlier steps back while the build runs. Two slides that show the same picture in two states can **morph**: give the parts the same `data-morph="name"` on both slides and put `data-transition="morph"` on the second, and moving between them glides each part to its new place and size (`data-morph-text` on a part holding text keeps the text sharp while its box changes). A scene whose parts move between containers per step (a row leaving one table for another) takes `data-step-transition="morph"` on its slide: what is not shown then takes no space, and each step glides what moved. Motion is on unless `deck.json` says `"motion": { "enabled": false }` (the Edit page's deck switch, or `deck motion talks/demo off`). `deck present --no-motion` turns it off for one file (`--no-animations`, its earlier name, still works), and **M** turns it off or on live. Motion off means still: every slide shows finished, with no build, cycle or morph, and → moves a slide at a time. A viewer who asks for reduced motion keeps the steps, with fades instead of movement.
+
+A stepped slide plays as **steps** (you walk it, back and forth) or on a **cycle** (it plays its steps by itself and starts again, and → moves on to the next slide). Put `data-play="cycle"` or `data-play="steps"` on a slide, or set the deck's default with `"motion": { "play": "cycle", "every": 1500 }` (how long each step holds, in milliseconds; a slide can say `data-play-every="900"`, and `data-hold4="3"` holds step 4 three times as long; the finished slide holds twice as long unless it says otherwise). In Present, **A** switches the current slide between steps and a cycle until you leave it. A cycle plays only at full motion: with reduced motion it is steps you walk, and with motion off it shows finished, so nothing moves on its own. Exports show each slide finished; tick **One page or slide per step** on the Export page (or pass `deck export --steps`) to get a PDF page or a PowerPoint slide per step instead, ending on the finished slide, which keeps the speaker notes. A slide that cycles exports finished either way. For motion outside Present, **Animated GIF** on the Export page (or `deck export --gif 4`) records a slide as Present plays it, as a looping GIF that opens on the finished slide, so a still view such as a print or PowerPoint for the web still shows it whole; the PowerPoint and Google Slides exports' **Animated** choice (`--animated`) makes each slide that moves its GIF, which plays in a slide show but is no longer editable. `deck check` also measures a stepped slide at each earlier step and names the step a defect is at (a reflowing scene can run off the frame only at step 2), and `deck lint` counts a stepped slide's words at its busiest step, warns about a build of more than six steps (the `stepsPerSlide` budget), and warns about motion the deck cannot freeze: SVG `<animate>`, `requestAnimationFrame`, `element.animate()` and animation libraries keep moving with motion off and export whatever frame they are on.
+
+On the Edit page, every slide has the same motion group in its own toolbar, beside **Edit text** and **Move down**, about the motion within that slide: **Off · Steps · Cycle** says how it plays, and **‹ Step 2 of 5 ›** and **▶ Play** preview its build in place. **Off** is `data-play="still"`: Present shows the slide finished, with no build, cycle or morph into it, and exports and GIF recordings treat it as finished. Its build stays in the slide, so **Steps** or **Cycle** brings it back exactly. `deck slide play talks/demo 5 still|steps|cycle` makes the same change from the command line. A slide with no motion of its own shows **Off**, with the rest greyed out and "No motion"; ask the agent for a build in a comment. A morph between two slides is not shown in the slide toolbar: Present plays it, and the deck's switch turns it off. Above slide 1, **Deck motion On · Off** is the deck's own switch, the same as Present's **M** and `deck motion talks/demo on|off`, and it lists the slides with a build as links, so you can find what the agent animated. With the deck's motion off, each slide keeps its own setting and its toolbar says "Off for this deck". The preview writes nothing: the slide holds at a step on the page, outlined, until you step past its end, press **Edit text** or reload, and clicking a slide while it plays stops it at that step. A comment made on a slide held at a step tells the agent the step: its target reads `{ type: slide-step, slide_id, step: 2, steps: 5 }`, so "at this step the arrow should already be there" is understood. There is no control for timing, effects or order; ask the agent for those in a comment. A slide's toolbar always stays on one line: when a tag or a narrow window leaves too little room, the tags shorten ("Skipped in presenting" becomes "Skipped") and the buttons used least (Move up, Move down, Move after…, Duplicate, the step preview, Delete) move into a **More** menu, in the same order every time. Nothing is removed, and everything works from the menu as it does from the bar. **Move after…** lists the places the slide can go; picking one moves it at once, with no confirmation, and the "Last change" note's **Undo** takes it back.
+
+**The Edit page's own changes apply at once; only comments go to the agent.** Delete, duplicate, move, **Skip in presenting**, **Keep this version**, a slide's **Off · Steps · Cycle**, **Deck motion On · Off** and **Edit text** need no judgement, so a click applies them to the deck straight away, with no model, and the page updates in place, where you were, with no loading card (text edits save together when you press **Done editing** or **E**). Each one is a version: a snapshot of the deck as it was is taken first, a note at the bottom left says what changed, and its **Undo** brings that version back (older ones are in **History**). Your comments stay queued until you send them, and they belong to the slide, not its number: move a slide after commenting on it and the comment still reaches the agent on that slide, which works on the deck as it is when you send. If you delete a slide you commented on, the agent is told the slide is gone and asks you what you want. While the agent is applying a round, a change is refused with "Your agent is working on round N: try again when it replies", and nothing is changed.
+
+Agents also use `prompt generate`, `prompt edit`, `apply`, and `apply-ops` (for a round that still carries toolbar changes, from an Edit page opened before they applied at once) to draft slides and process review rounds. See every command and flag with:
+
+```sh
+slidewright deck --help
+```
+
+## Design packs
+
+A design pack supplies themes, fonts, assets, templates, icons, and writing rules. Choose one when creating a deck. Built-in packs are read-only; custom packs live in `~/Documents/decks/_designs` by default, or in `SLIDEWRIGHT_DESIGNS_DIR`.
+
+`neutral` is the default: an unbranded pack on system fonts. Add your own packs, or install a layer that ships more (see below). Each pack has a Light and a Dark colour style. Use the app's **Designs** page to duplicate, rename, import or export a pack, or the command line:
+
+```sh
+slidewright deck packs                                        # the installed packs and their colour styles
+slidewright deck design duplicate neutral --name "My brand"   # your own copy to change
+slidewright deck design rename my-brand "Team brand"
+slidewright deck design export my-brand --out my-brand.zip
+slidewright deck design import my-brand.zip
+```
+
+### Layers and local packs
+
+The core ships only `neutral`. Two optional places add more built-in (read-only) packs, and the core works the same without either:
+
+- **A layer** is a top-level folder holding a `layer.json` (`{ "name": "…", "packs": "designs", "defaultPack": "…" }`) and a `designs/` folder of packs. Drop one into the checkout and its packs are listed, and its `defaultPack` replaces `neutral` as the pack a deck gets when it names none. A layer can also carry its own `examples/`, `scripts/`, `test/` and `NOTICE`.
+- **`designs-local/`** is a gitignored folder of packs that stay on one machine (a customer's look, say). Its packs load like a layer's. A pack with the same name as a core pack never replaces it.
+
+Format and rules: [designs/README.md](designs/README.md). Run `pnpm run test:core` to run the tests on a copy of the tree without any layer or local folder, and `pnpm run check:core` to check that the core tree carries no brand assets, customer names, internal links or secrets.
+
+## Work on slidewright
+
+Install dependencies and build once:
+
+```sh
+pnpm install
+pnpm run build
+```
+
+During development:
+
+```sh
+pnpm test
+pnpm run lint
+pnpm run typecheck
+pnpm run format:check
+pnpm run check
+```
+
+`pnpm run check` runs the build, lint, formatting check, type check, tests, and generated-file freshness checks.
+
+`pnpm run record:demo` records a walkthrough GIF of the app from `examples/cleaner-air` and `examples/streaming-motion` in headless Chrome, written by the app's own GIF writer to `docs/media/how-it-works.gif` (add `-- --frames <dir>` to keep every screenshot, `-- --out <file>` to write elsewhere). The core does not commit the GIF; a layer may.
+
+Project layout:
+
+- `slides/` contains deck commands, app pages, export logic, and slide tests.
+- `src/` contains the shared CLI, server, review client, and agent integration.
+- `designs/` contains built-in design packs.
+- `test/` contains shared CLI and server tests; `slides/test/` contains deck tests.
+- `docs/invariants.md` records architecture and safety rules. Read the relevant section before changing an area.
+
+To run from the checkout without the launcher, use `node bin/slidewright.js` in place of `slidewright`. A second checkout, a read-only checkout or a CI job should use its own state directory, port and deck library, set on every command:
+
+```sh
+SLIDEWRIGHT_STATE_DIR=/tmp/slidewright-state \
+SLIDEWRIGHT_PORT=4477 \
+SLIDEWRIGHT_DECKS_DIR=/tmp/slidewright-decks \
+node bin/slidewright.js
+```
+
+Run one test file with Node's test runner, for example:
+
+```sh
+node --test slides/test/cli.test.js
+```
+
+## Credits and licence
+
+slidewright is a fork of [lavish-axi](https://github.com/kunchenguid/lavish-axi) by Kun Chen, extended to build, review and present slide decks. It is released under the MIT licence: [LICENSE](LICENSE) keeps lavish-axi's copyright notice and applies to this whole repository. [NOTICE](NOTICE) lists the other projects and formats it builds on, and [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) lists the bundled third-party software. slidewright is not affiliated with or endorsed by the lavish-axi project.

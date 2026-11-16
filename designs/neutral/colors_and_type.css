@@ -1,0 +1,96 @@
+/* Neutral design tokens: an unbranded, high-contrast palette on system fonts. This is the pack a
+   deck gets when its deck.json names no design, so every semantic token the slide components use
+   is defined here with a plain value. */
+
+:root {
+  /* Palette. */
+  --gray-50: #f8fafc;
+  --gray-100: #f1f5f9;
+  --gray-200: #e2e8f0;
+  --gray-300: #cbd5e1;
+  --gray-400: #94a3b8;
+  --gray-500: #64748b;
+  --gray-600: #475569;
+  --gray-800: #1e293b;
+  --gray-900: #0f172a;
+  --blue-500: #3b82f6;
+  --blue-600: #2563eb;
+  --green-600: #16a34a;
+  --green-800: #166534;
+  --amber-500: #f59e0b;
+  --red-600: #dc2626;
+  --red-800: #991b1b;
+  --violet-600: #7c3aed;
+  --white: #ffffff;
+
+  /* Semantic slide tokens (the contract every pack defines). */
+  --deck-backdrop: var(--gray-200);
+  --slide-bg: var(--white);
+  --slide-bg-inverse: var(--gray-900);
+  --surface: var(--gray-50);
+  --surface-muted: var(--gray-100);
+  --text: var(--gray-800);
+  --text-muted: var(--gray-600);
+  --text-subtle: var(--gray-500);
+  --text-inverse: var(--white);
+  --text-inverse-muted: var(--gray-300);
+  --heading: var(--gray-900);
+  --accent: var(--blue-600);
+  --accent-strong: var(--blue-600);
+  --accent-contrast: var(--white);
+  --line: var(--gray-200);
+  --positive: var(--green-600);
+  --negative: var(--red-600);
+  --code-bg: var(--gray-900);
+  --code-text: #e2e8f0;
+  --code-keyword: #93c5fd;
+  --code-string: #86efac;
+  --code-function: #fcd34d;
+  --code-comment: var(--gray-400);
+  --chart-1: var(--blue-600);
+  --chart-2: var(--green-600);
+  --chart-3: var(--amber-500);
+  --chart-4: var(--violet-600);
+  --chart-5: var(--gray-500);
+
+  /* Tracks and emphasis for the card layouts: one colour per track, kept for the whole deck. */
+  --track-1: var(--blue-600);
+  --track-2: var(--gray-500);
+  --track-3: var(--violet-600);
+  --caution: var(--amber-500);
+  --emphasis: var(--gray-900);
+  --accent-text: var(--blue-600);
+
+  /* Type. */
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --fs-display: 64px;
+  --fs-title: 56px;
+  --fs-heading: 40px;
+  --fs-subheading: 20px;
+  --fs-body: 16px;
+  --fs-small: 15px;
+  --fs-label: 14px;
+  --fs-caption: 13px;
+  --fs-lead: 20px;
+  --fs-card-heading: 17px;
+  --fs-badge: 12px;
+
+  /* Frame, shape and depth. */
+  --slide-pad-x: 96px;
+  --slide-pad-y: 72px;
+  --radius: 12px;
+  --radius-sm: 8px;
+  --radius-card: 10px;
+  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.06), 0 1px 3px rgba(15, 23, 42, 0.08);
+  --shadow-md: 0 2px 6px rgba(15, 23, 42, 0.08), 0 8px 20px rgba(15, 23, 42, 0.08);
+  --shadow-lg: 0 8px 24px rgba(15, 23, 42, 0.1), 0 24px 48px rgba(15, 23, 42, 0.1);
+
+  /* Motion: how step builds arrive while presenting. Calm and short: ease out, no bounce. */
+  --motion-duration: 450ms;
+  --motion-ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --motion-distance: 12px;
+  --motion-stagger: 90ms;
+  --motion-dim: 0.32;
+  --morph-duration: 750ms;
+}

@@ -1,0 +1,21 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "slidewright",
+  "version": "0.1.79",
+  "description": "Build, review and present slide decks with an agent. A slide-specific fork of Lavish Editor (lavish-axi).",
+  "author": {
+    "name": "Kun Chen",
+    "url": "https://github.com/kunchenguid"
+  },
+  "homepage": "https://github.com/matthewmoorcroft/slidewright#readme",
+  "repository": "https://github.com/matthewmoorcroft/slidewright",
+  "license": "MIT",
+  "keywords": [
+    "axi",
+    "agent",
+    "cli",
+    "html",
+    "review",
+    "collaboration"
+  ]
+}

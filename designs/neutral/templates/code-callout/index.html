@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Code with callouts</title>
+    <link rel="stylesheet" href="../../colors_and_type.css" />
+    <link rel="stylesheet" href="../../slides.css" />
+  </head>
+  <body>
+    <div class="slide slide-content">
+      <div class="eyebrow">Section · Subsection</div>
+      <h2>How the code works</h2>
+      <div class="lead">The takeaway the code proves, in one line.</div>
+      <div class="code-callout fill">
+        <pre class="code-block"><span class="cm"># 1 read the source as a stream</span>
+<span class="kw">df</span> = spark.<span class="fn">readStream</span>.<span class="fn">table</span>(<span class="str">"events"</span>)
+<span class="cm"># 2 keep only the rows that matter</span>
+<span class="kw">clean</span> = df.<span class="fn">where</span>(<span class="str">"status = 'ok'"</span>)
+<span class="cm"># 3 write the result as a table</span>
+<span class="kw">clean</span>.<span class="fn">writeStream</span>.<span class="fn">toTable</span>(<span class="str">"events_clean"</span>)</pre>
+        <div>
+          <ol class="callout-notes">
+            <li><span class="step-num">1</span>What the first step does</li>
+            <li><span class="step-num">2</span>What the second step does</li>
+            <li><span class="step-num">3</span>What the third step does</li>
+          </ol>
+          <div class="why"><b>Why it matters:</b> the one consequence, in one line.</div>
+        </div>
+      </div>
+    </div>
+  </body>
+</html>

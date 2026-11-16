@@ -1,0 +1,19 @@
+dist
+node_modules
+.lavish
+.lavish-axi
+.no-mistakes
+lavish-code-review.html
+package-lock.json
+CHANGELOG.md
+plugin.json
+.agents
+.claude/settings.local.json
+# Canonical two-line @AGENTS.md pointer; prettier would add a blank line.
+CLAUDE.md
+# Generated from principles.json byte for byte (validatePack compares them); prettier would realign it.
+**/designs/*/principles.md
+# A tellr export as tellr writes it; the import tests compare its bytes.
+slides/test/fixtures/tellr-export/
+# A sample deck as slidewright writes it; the example README explains how to rebuild it.
+**/examples/

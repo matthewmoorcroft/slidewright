@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Architecture lanes</title>
+    <link rel="stylesheet" href="../../colors_and_type.css" />
+    <link rel="stylesheet" href="../../slides.css" />
+  </head>
+  <body>
+    <div class="slide slide-content">
+      <div class="eyebrow">Section · Subsection</div>
+      <h2>How the data moves end to end</h2>
+      <div class="lead">The point the architecture makes, in one line: <b>what lands where</b>.</div>
+      <div class="lanes fill">
+        <div class="lane" data-step="1">
+          <div class="lane-label">Sources</div>
+          <div class="lane-stack">
+            <div class="flow-node"><b>Files</b>object storage</div>
+            <div class="flow-node"><b>Event streams</b>message bus</div>
+            <div class="flow-node"><b>Databases</b>change records</div>
+          </div>
+        </div>
+        <div class="lane-link" data-step="2" data-effect="draw">changes</div>
+        <div class="lane" data-step="2">
+          <div class="lane-label">Ingest</div>
+          <div class="lane-stack">
+            <div class="flow-node inverse"><b>File ingest</b>new files only</div>
+            <div class="flow-node inverse"><b>Stream reader</b>offsets tracked</div>
+            <div class="flow-node inverse"><b>Connector</b>managed CDC</div>
+          </div>
+        </div>
+        <div class="lane-link" data-step="3" data-effect="draw">rows</div>
+        <div class="lane wide" data-step="3">
+          <div class="lane-label">Process</div>
+          <div class="lane-stack">
+            <div class="flow-group">
+              <span class="flow-group-label">Pipeline</span>
+              <div class="flow">
+                <div class="flow-node"><b>Raw</b>landed</div>
+                <div class="flow-arrow">rows</div>
+                <div class="flow-node"><b>Clean</b>checked</div>
+                <div class="flow-arrow">tables</div>
+                <div class="flow-node accent"><b>Ready</b>for use</div>
+              </div>
+              <div class="lane-band muted">
+                <span class="kicker">Runs on</span>a schedule, a new file or a table update
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="lane-link" data-step="4" data-effect="draw">tables</div>
+        <div class="lane" data-step="4">
+          <div class="lane-label">Serve</div>
+          <div class="lane-stack">
+            <div class="flow-node"><b>Dashboards</b>people</div>
+            <div class="flow-node"><b>Models</b>features</div>
+            <div class="flow-node"><b>Apps</b>services</div>
+          </div>
+        </div>
+      </div>
+      <div class="lane-bands" data-step="5" data-effect="fade">
+        <div class="lane-band">
+          <span class="kicker">Store</span>Where every table lives, and how it is governed, in one line
+        </div>
+        <div class="lane-band muted">
+          <span class="kicker">Operate</span>What schedules, retries and alerts on it, in one line
+        </div>
+      </div>
+    </div>
+  </body>
+</html>

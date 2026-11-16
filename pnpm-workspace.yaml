@@ -1,0 +1,20 @@
+packages:
+  - "."
+
+trustPolicy: no-downgrade
+blockExoticSubdeps: true
+minimumReleaseAge: 10080
+minimumReleaseAgeStrict: true
+minimumReleaseAgeExclude:
+  - axi-sdk-js
+  - lavish-axi
+onlyBuiltDependencies:
+  - esbuild
+allowBuilds:
+  esbuild: true
+  # Its install script downloads a Chrome; export finds an installed one instead (slides/src/browser.js).
+  puppeteer: false
+overrides:
+  # pptxgenjs lists @types/node as a runtime dependency; its types are unused here, and its pinned
+  # undici-types release fails the trust policy.
+  "pptxgenjs>@types/node": "^25.6.2"

@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Chart</title>
+    <link rel="stylesheet" href="../../colors_and_type.css" />
+    <link rel="stylesheet" href="../../slides.css" />
+  </head>
+  <body>
+    <div class="slide slide-content">
+      <div class="eyebrow">Section · Subsection</div>
+      <h2>What the chart measures</h2>
+      <div class="lead">The trend it shows, in one line.</div>
+      <div class="chart-container fill"><canvas id="chart-example"></canvas></div>
+    </div>
+    <script data-slide-scripts>
+      // Canvas: chart-example
+      (function () {
+        const canvas = document.getElementById("chart-example");
+        if (!canvas || typeof Chart === "undefined") return;
+        const css = getComputedStyle(document.documentElement);
+        new Chart(canvas.getContext("2d"), {
+          type: "bar",
+          data: {
+            labels: ["Q1", "Q2", "Q3", "Q4"],
+            datasets: [
+              {
+                label: "Placeholder: replace with real data",
+                data: [1, 2, 3, 4],
+                backgroundColor: css.getPropertyValue("--chart-1").trim(),
+              },
+            ],
+          },
+          options: { responsive: true, maintainAspectRatio: false },
+        });
+      })();
+    </script>
+  </body>
+</html>

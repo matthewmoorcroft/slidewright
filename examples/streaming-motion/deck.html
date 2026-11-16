@@ -1,0 +1,422 @@
+<!DOCTYPE html><html lang="en"><head>
+<meta charset="utf-8">
+<title>Streaming, step by step</title>
+<link rel="stylesheet" href="theme/theme.css">
+</head>
+<body class="deck">
+<div class="slide slide-content" id="slide-1" data-slide-id="89bb5527">
+  <div class="eyebrow">Introduction to streaming</div>
+  <h2>Reference architecture: ingest, process, serve</h2>
+  <div class="lead">Data lands once, then moves as <b>tables</b>, so every stage can be replayed from its checkpoint.</div>
+  <div class="lanes fill">
+    <div class="lane" data-step="1">
+      <div class="lane-label">Sources</div>
+      <div class="lane-stack">
+        <div class="flow-node"><b>Message buses</b>Kafka, Kinesis, Event Hubs</div>
+        <div class="flow-node"><b>Object storage</b>files landing</div>
+        <div class="flow-node"><b>Databases</b>change records</div>
+      </div>
+    </div>
+    <div class="lane-link" data-step="2" data-effect="draw">events</div>
+    <div class="lane" data-step="2">
+      <div class="lane-label">Ingest</div>
+      <div class="lane-stack">
+        <div class="flow-node inverse"><b>Kafka source</b>offsets tracked</div>
+        <div class="flow-node inverse"><b>Auto Loader</b>new files only</div>
+        <div class="flow-node inverse"><b>Change capture</b>managed CDC</div>
+      </div>
+    </div>
+    <div class="lane-link" data-step="3" data-effect="draw">rows</div>
+    <div class="lane wide" data-step="3" data-effect="fade">
+      <div class="lane-label">Process</div>
+      <div class="lane-stack">
+        <div class="flow-group">
+          <span class="flow-group-label">Streaming pipeline</span>
+          <div class="flow">
+            <div class="flow-node" data-step="3"><b>Bronze</b>raw events</div>
+            <div class="flow-arrow" data-step="3" data-effect="draw">append</div>
+            <div class="flow-node" data-step="3"><b>Silver</b>cleaned</div>
+            <div class="flow-arrow" data-step="3" data-effect="draw">aggregate</div>
+            <div class="flow-node accent" data-step="3"><b>Gold</b>served</div>
+          </div>
+          <div class="lane-band muted" data-step="3">
+            <span class="kicker">Runs on</span>Structured Streaming, triggered or continuous
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="lane-link" data-step="4" data-effect="draw">tables</div>
+    <div class="lane" data-step="4">
+      <div class="lane-label">Serve</div>
+      <div class="lane-stack">
+        <div class="flow-node"><b>SQL warehouse</b>live dashboards</div>
+        <div class="flow-node"><b>Model Serving</b>fresh features</div>
+        <div class="flow-node"><b>Lakebase</b>operational apps</div>
+      </div>
+    </div>
+  </div>
+  <div class="lane-bands">
+    <div class="lane-band" data-step="5">
+      <span class="kicker">Store</span>Every table is versioned, governed by one catalog
+    </div>
+    <div class="lane-band muted" data-step="5">
+      <span class="kicker">Operate</span>A scheduler runs, retries and alerts on every stream
+    </div>
+  </div>
+  <aside class="speaker-notes">Build it left to right: where data comes from, how it gets in, what the pipeline does, who uses it, then what holds it all together.</aside>
+</div>
+<style>
+#slide-2 h2 { margin-bottom: 18px; }
+#slide-2 .scene { flex: 1; min-height: 0; display: grid; grid-template-columns: 640px 1fr; grid-template-rows: 1fr auto; gap: 12px 24px; }
+#slide-2 .left { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+#slide-2 .code { margin: 0; padding: 8px 14px; border-radius: var(--radius-sm); background: var(--code-bg); color: #e8eef0; font: 13px/1.45 var(--font-mono); white-space: pre; }
+#slide-2 .code .fn { color: #9ed6c4; } #slide-2 .code .str { color: #ffdb96; }
+#slide-2 .tl { flex: 1; min-height: 0; background: var(--surface); border-radius: var(--radius-card); box-shadow: var(--shadow-sm); padding: 10px 14px 6px; display: flex; flex-direction: column; }
+#slide-2 .tl-head { display: flex; justify-content: space-between; font: 500 var(--fs-caption)/1 var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--text-muted); }
+#slide-2 .tl-head .key { display: inline-flex; gap: 4px; align-items: center; text-transform: none; letter-spacing: 0; }
+#slide-2 .tl-head .key .u { width: 18px; height: 18px; font-size: 11px; }
+#slide-2 .u { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 50%; font: 700 12px/1 var(--font-sans); font-style: normal; border: 2px solid var(--db-navy-800); }
+#slide-2 .u.a { background: var(--db-navy-800); color: #fff; }
+#slide-2 .u.b { background: var(--db-navy-600); border-color: var(--db-navy-600); color: #fff; }
+#slide-2 .u.c { background: #fff; color: var(--db-navy-800); }
+#slide-2 .plot { --px: 15px; --row: 44px; --top: 30px; position: relative; flex: 1; margin: 8px 0 0 78px; }
+#slide-2 .win { position: absolute; top: 0; bottom: 26px; border-left: 1.5px dashed var(--db-navy-300); }
+#slide-2 .win span { position: absolute; top: 2px; left: 6px; font: 500 12px/1 var(--font-mono); color: var(--text-muted); white-space: nowrap; }
+#slide-2 .w1 { left: calc(5 * var(--px)); width: calc(10 * var(--px)); }
+#slide-2 .w2 { left: calc(15 * var(--px)); width: calc(10 * var(--px)); }
+#slide-2 .w3 { left: calc(25 * var(--px)); width: calc(10 * var(--px)); border-right: 1.5px dashed var(--db-navy-300); }
+#slide-2 .closed { position: absolute; top: 16px; left: 6px; font: 700 11px/1 var(--font-mono); letter-spacing: .06em; text-transform: uppercase; color: var(--accent-text); }
+#slide-2 .rows { position: absolute; left: -78px; right: 0; top: var(--top); }
+#slide-2 .br { height: var(--row); display: flex; align-items: center; border-top: 1px solid var(--line); }
+#slide-2 .br span { width: 70px; font: 500 12px/1 var(--font-mono); color: var(--text-muted); }
+#slide-2 .ev { position: absolute; left: calc(var(--t) * var(--px) - 12px); top: calc(var(--top) + var(--r) * var(--row) + 10px); }
+#slide-2 .ev.late { border-color: var(--accent); box-shadow: 0 0 0 3px var(--db-lava-200); }
+#slide-2 .late-note { position: absolute; left: calc(var(--t) * var(--px) + 18px); top: calc(var(--top) + var(--r) * var(--row) + 15px); font: 600 12px/1 var(--font-sans); color: var(--accent-text); white-space: nowrap; }
+#slide-2 .shade { position: absolute; left: 0; top: 0; bottom: 26px; width: calc(var(--wm) * var(--px)); background: repeating-linear-gradient(135deg, rgba(27,49,57,.06) 0 6px, transparent 6px 12px); }
+#slide-2 .wm { position: absolute; top: 0; bottom: 26px; left: calc(var(--wm) * var(--px) - 1px); width: 2px; background: var(--accent); }
+#slide-2 .wm-label { position: absolute; bottom: -2px; left: 6px; padding: 2px 6px; border-radius: 4px; background: var(--accent-text); color: #fff; font: 600 12px/1.2 var(--font-sans); white-space: nowrap; }
+#slide-2 .axis { position: absolute; left: 0; right: 0; bottom: 0; height: 22px; border-top: 1.5px solid var(--db-navy-400); }
+#slide-2 .axis span { position: absolute; left: calc(var(--t) * var(--px)); top: 5px; transform: translateX(-50%); font: 11px/1 var(--font-mono); color: var(--text-muted); }
+/* The watermark by step: final frame 12:16, earlier steps further left. */
+#slide-2 .plot { --wm: 21; }
+#slide-2[data-before~="3"] .plot { --wm: 13; }
+#slide-2[data-before~="2"] .plot { --wm: 2; }
+#slide-2[data-before~="1"] .plot { --wm: 0; }
+#slide-2 .right { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+#slide-2 .card { background: var(--surface); border-radius: var(--radius-card); box-shadow: var(--shadow-sm); padding: 10px 14px; }
+#slide-2 .store { flex: 1; border-top: 4px solid var(--db-navy-800); }
+#slide-2 .sink { height: 112px; border-top: 4px solid var(--db-green-600); }
+#slide-2 .card-hd { display: flex; justify-content: space-between; align-items: baseline; font-size: var(--fs-card-heading); font-weight: 700; color: var(--heading); margin-bottom: 6px; }
+#slide-2 .card-hd .n { font: 500 12px/1 var(--font-mono); color: var(--text-muted); display: inline-flex; gap: 4px; }
+#slide-2 .tbl .th, #slide-2 .tbl .tr { display: grid; grid-template-columns: 1fr 1fr 60px; align-items: center; height: 26px; font-size: var(--fs-small); color: var(--text); }
+#slide-2 .tbl .th { height: 20px; font: 500 11px/1 var(--font-mono); letter-spacing: .06em; text-transform: uppercase; color: var(--text-muted); }
+#slide-2 .tbl .tr { border-top: 1px solid var(--line); background: var(--surface); }
+#slide-2 .tbl .tr span:first-child { font-family: var(--font-mono); font-size: 13px; }
+#slide-2 .tbl .tr span:last-child { font-weight: 700; text-align: right; }
+#slide-2 .tbl .u { width: 20px; height: 20px; font-size: 11px; }
+#slide-2 .tbl .tr.out { background: var(--db-green-100); }
+#slide-2 .empty { height: 26px; display: flex; align-items: center; font-size: var(--fs-small); color: var(--text-muted); font-style: italic; }
+#slide-2 .narr { grid-column: 1 / -1; display: flex; align-items: center; gap: 14px; padding: 8px 16px; border-radius: var(--radius-sm); background: var(--surface-muted); min-height: 50px; }
+#slide-2 .narr p { font-size: var(--fs-body); line-height: 1.35; color: var(--text); }
+#slide-2 .narr .step-num { display: inline-grid; }
+#slide-2 .narr .step-num > b { grid-area: 1 / 1; }
+</style>
+<div class="slide slide-content" id="slide-2" data-slide-id="904c6aa1" data-step-transition="morph">
+  <div class="eyebrow">Streaming components · Streaming state</div>
+  <h2>Watermarks keep state bounded</h2>
+  <div class="scene">
+    <div class="left">
+      <pre class="code">events.<span class="fn">withWatermark</span>(<span class="str">"eventTime"</span>, <span class="str">"10 minutes"</span>)
+  .<span class="fn">groupBy</span>(<span class="fn">window</span>(<span class="str">"eventTime"</span>, <span class="str">"10 minutes"</span>), <span class="str">"user"</span>).<span class="fn">count</span>()</pre>
+      <div class="tl">
+        <div class="tl-head"><span>Event time</span><span class="key"><i class="u a">A</i><i class="u b">B</i><i class="u c">C</i> users</span></div>
+        <div class="plot">
+          <div class="win w1"><span>12:00 window</span><b class="closed" data-step="4" data-morph="closed">final</b></div>
+          <div class="win w2"><span>12:10 window</span></div>
+          <div class="win w3"><span>12:20 window</span></div>
+          <div class="rows">
+            <div class="br"><span>Batch 1</span></div>
+            <div class="br"><span>Batch 2</span></div>
+            <div class="br"><span>Batch 3</span></div>
+            <div class="br"><span>Batch 4</span></div>
+          </div>
+          <div class="shade" data-morph="shade"></div>
+          <i class="u a ev" style="--t:7;--r:0" data-step="1">A</i>
+          <i class="u b ev" style="--t:9;--r:0" data-step="1">B</i>
+          <i class="u a ev" style="--t:12;--r:0" data-step="1">A</i>
+          <i class="u b ev" style="--t:18;--r:1" data-step="2">B</i>
+          <i class="u c ev" style="--t:20;--r:1" data-step="2">C</i>
+          <i class="u a ev" style="--t:23;--r:1" data-step="2">A</i>
+          <i class="u a ev" style="--t:29;--r:2" data-step="3">A</i>
+          <i class="u b ev" style="--t:31;--r:2" data-step="3">B</i>
+          <i class="u b ev late" style="--t:10;--r:3" data-step="5">B</i>
+          <span class="late-note" style="--t:10;--r:3" data-step="5">12:05, behind the watermark: dropped</span>
+          <div class="wm" data-step="1" data-morph="wm">
+            <span class="wm-label">Watermark <b data-step-out="2">11:57</b><b data-step="2" data-step-out="3">12:08</b><b data-step="3">12:16</b></span>
+          </div>
+          <div class="axis"><span style="--t:0">11:55</span><span style="--t:5">12:00</span><span style="--t:10">12:05</span><span style="--t:15">12:10</span><span style="--t:20">12:15</span><span style="--t:25">12:20</span><span style="--t:30">12:25</span><span style="--t:35">12:30</span></div>
+        </div>
+      </div>
+    </div>
+    <div class="right">
+      <div class="card store">
+        <div class="card-hd">State store <span class="n">rows: <b data-step-out="1">0</b><b data-step="1" data-step-out="2">2</b><b data-step="2" data-step-out="3">5</b><b data-step="3" data-step-out="4">7</b><b data-step="4">5</b></span></div>
+        <div class="tbl">
+          <div class="th"><span>Window</span><span>User</span><span>Count</span></div>
+          <div class="empty" data-step-out="1">Empty: no events yet</div>
+          <div class="tr" data-step="1" data-step-out="4" data-morph="r1a"><span>12:00</span><i class="u a">A</i><span>2</span></div>
+          <div class="tr" data-step="1" data-step-out="4" data-morph="r1b"><span>12:00</span><i class="u b">B</i><span>1</span></div>
+          <div class="tr" data-step="2" data-morph="r2b"><span>12:10</span><i class="u b">B</i><span>1</span></div>
+          <div class="tr" data-step="2" data-morph="r2c"><span>12:10</span><i class="u c">C</i><span>1</span></div>
+          <div class="tr" data-step="2" data-morph="r2a"><span>12:10</span><i class="u a">A</i><span>1</span></div>
+          <div class="tr" data-step="3" data-morph="r3a"><span>12:20</span><i class="u a">A</i><span>1</span></div>
+          <div class="tr" data-step="3" data-morph="r3b"><span>12:20</span><i class="u b">B</i><span>1</span></div>
+        </div>
+      </div>
+      <div class="card sink">
+        <div class="card-hd">Written to the table sink <span class="n">append mode</span></div>
+        <div class="tbl">
+          <div class="empty" data-step-out="4">Nothing yet: no window is final</div>
+          <div class="tr out" data-step="4" data-morph="r1a"><span>12:00</span><i class="u a">A</i><span>2</span></div>
+          <div class="tr out" data-step="4" data-morph="r1b"><span>12:00</span><i class="u b">B</i><span>1</span></div>
+        </div>
+      </div>
+    </div>
+    <div class="narr">
+      <span class="step-num">
+        <b data-step-out="1">i</b><b data-step="1" data-step-out="2">1</b><b data-step="2" data-step-out="3">2</b><b data-step="3" data-step-out="4">3</b><b data-step="4" data-step-out="5">4</b><b data-step="5">5</b>
+      </span>
+      <p data-step-out="1">Each event is counted in its 10-minute window, per user. State holds one row per window and user.</p>
+      <p data-step="1" data-step-out="2"><b>Batch 1:</b> the latest event is 12:07, so the watermark moves to 11:57. No window can close yet.</p>
+      <p data-step="2" data-step-out="3"><b>Batch 2:</b> a new window opens for three users. The watermark reaches 12:08, still inside the first window.</p>
+      <p data-step="3" data-step-out="4"><b>Batch 3:</b> the latest event is 12:26, so the watermark moves to 12:16, past the end of the 12:00 window.</p>
+      <p data-step="4" data-step-out="5"><b>The 12:00 window is final:</b> its counts are written to the sink once and its rows leave the state store.</p>
+      <p data-step="5"><b>Batch 4:</b> an event from 12:05 arrives late. Its window is already final, so it is dropped. State stays at five rows.</p>
+    </div>
+  </div>
+  <aside class="speaker-notes">Without the watermark the state store would still hold every window it has ever seen. Rows only leave because the watermark proves the window cannot change.</aside>
+</div>
+<div class="slide slide-content rtm-pair" id="slide-3" data-slide-id="72c8e09f">
+  <div class="eyebrow" data-morph="eyebrow">Streaming components · Real-Time Mode</div>
+  <h2 data-morph="title" data-morph-text="">How micro-batch processing works</h2>
+  <div class="dg-row">
+    <div class="dg" data-morph="panel">
+      <div class="lane-k">Time</div>
+      <div class="tk drv d1" data-morph="d1"><span data-morph="d1t" data-morph-text=""><b>Driver</b>plans batch 1, schedules the job</span></div>
+      <div class="tk map m1" data-morph="m1"><span data-morph="m1t" data-morph-text="">map</span></div>
+      <div class="tk map m2" data-morph="m2"><span data-morph="m2t" data-morph-text="">map</span></div>
+      <div class="tk map m3" data-morph="m3"><span data-morph="m3t" data-morph-text="">map</span></div>
+      <div class="tk map m4" data-morph="m4"><span data-morph="m4t" data-morph-text="">map</span></div>
+      <div class="tk st s1" data-morph="s1"><span data-morph="s1t" data-morph-text="">stateful</span></div>
+      <div class="tk st s2" data-morph="s2"><span data-morph="s2t" data-morph-text="">stateful</span></div>
+      <div class="tk st s3" data-morph="s3"><span data-morph="s3t" data-morph-text="">stateful</span></div>
+      <div class="tk st s4" data-morph="s4"><span data-morph="s4t" data-morph-text="">stateful</span></div>
+      <div class="tk drv d2" data-morph="d2"><span data-morph="d2t" data-morph-text=""><b>Driver</b>commits batch 1, plans batch 2</span></div>
+      <div class="tk map n1">map</div><div class="tk map n2">map</div><div class="tk map n3">map</div><div class="tk map n4">map</div>
+      <div class="tk st t1">stateful</div><div class="tk st t2">stateful</div><div class="tk st t3">stateful</div><div class="tk st t4">stateful</div>
+      <div class="split"></div>
+      <div class="cap c1" data-morph="cap1">Batch 1: one Spark job</div>
+      <div class="cap c2">Batch 2: the next Spark job</div>
+      <div class="rec" data-morph="rec" data-step="1"><i></i>an event arrives</div>
+      <div class="lat" data-morph="lat" data-step="1" data-effect="draw"></div><div class="lat-l" data-morph="latl" data-morph-text="" data-step="1">waits for batch 2: seconds</div>
+      <div class="axis" data-morph="axis"></div>
+    </div>
+    <div class="card side" data-morph="card">
+      <h3>What sets the latency</h3>
+      <ul>
+        <li>Each batch is a separate Spark job the driver plans, schedules and commits</li>
+        <li>Map tasks, then stateful tasks, run stage by stage</li>
+        <li>An event waits for the next batch: seconds, not milliseconds</li>
+        <li>In exchange: fewer cores, and exactly-once into the table</li>
+      </ul>
+    </div>
+  </div>
+  <aside class="speaker-notes">Press → to morph into Real-Time Mode: the title, the panel and each task glide to their new places.</aside>
+</div>
+<div class="slide slide-content rtm-pair" id="slide-4" data-slide-id="a2a45284" data-transition="morph">
+  <div class="eyebrow" data-morph="eyebrow">Streaming components · Real-Time Mode</div>
+  <h2 data-morph="title" data-morph-text="">How Real-Time Mode works</h2>
+  <div class="dg-row">
+    <div class="dg" data-morph="panel">
+      <div class="lane-k">Time</div>
+      <div class="tk drv d1" data-morph="d1"><span data-morph="d1t" data-morph-text=""><b>Driver</b>plans batch 1, schedules every stage</span></div>
+      <div class="tk map m1" data-morph="m1"><span data-morph="m1t" data-morph-text="">map: keeps reading from the source</span></div>
+      <div class="tk map m2" data-morph="m2"><span data-morph="m2t" data-morph-text="">map: keeps reading from the source</span></div>
+      <div class="tk map m3" data-morph="m3"><span data-morph="m3t" data-morph-text="">map: keeps reading from the source</span></div>
+      <div class="tk map m4" data-morph="m4"><span data-morph="m4t" data-morph-text="">map: keeps reading from the source</span></div>
+      <div class="tk st s1" data-morph="s1"><span data-morph="s1t" data-morph-text="">stateful: runs at the same time</span></div>
+      <div class="tk st s2" data-morph="s2"><span data-morph="s2t" data-morph-text="">stateful: runs at the same time</span></div>
+      <div class="tk st s3" data-morph="s3"><span data-morph="s3t" data-morph-text="">stateful: runs at the same time</span></div>
+      <div class="tk st s4" data-morph="s4"><span data-morph="s4t" data-morph-text="">stateful: runs at the same time</span></div>
+      <div class="tk drv d2" data-morph="d2"><span data-morph="d2t" data-morph-text=""><b>Driver</b>finishes batch 1, plans batch 2</span></div>
+      <div class="shuffle">streaming shuffle</div>
+      <div class="cap c1" data-morph="cap1">Batch 1: one long-running job, 5 minutes by default</div>
+      <div class="rec" data-morph="rec"><i></i>an event arrives</div>
+      <div class="lat" data-morph="lat"></div><div class="lat-l" data-morph="latl" data-morph-text="">processed as it arrives: milliseconds</div>
+      <div class="axis" data-morph="axis"></div>
+    </div>
+    <div class="card side" data-morph="card">
+      <h3>What changes</h3>
+      <ul>
+        <li>Batches are long-running; records are processed as they arrive</li>
+        <li>All stages are scheduled at once; a streaming shuffle passes data on immediately</li>
+        <li>Needs a task slot for every task of every stage, on dedicated compute</li>
+        <li>Checkpoints per batch: longer batches mean longer recovery</li>
+      </ul>
+    </div>
+  </div>
+  <aside class="speaker-notes">Press ← to morph back. With M (motion off) the slide changes at once.</aside>
+</div>
+<style>
+.rtm-pair h2 { margin-bottom: 20px; }
+.rtm-pair .dg-row { flex: 1; min-height: 0; display: grid; grid-template-columns: 720px 1fr; gap: 24px; }
+.rtm-pair .dg { position: relative; background: var(--surface); border-radius: var(--radius-card); box-shadow: var(--shadow-sm); }
+.rtm-pair .lane-k { position: absolute; right: 18px; bottom: 12px; font: 500 12px/1 var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--text-muted); }
+.rtm-pair .axis { position: absolute; left: 18px; right: 18px; bottom: 32px; height: 2px; background: var(--db-navy-400); }
+.rtm-pair .axis::after { content: ""; position: absolute; right: -2px; top: -5px; border-left: 10px solid var(--db-navy-400); border-top: 6px solid transparent; border-bottom: 6px solid transparent; }
+.rtm-pair .tk { position: absolute; display: flex; align-items: center; justify-content: center; border-radius: 6px; font-size: 13px; line-height: 1.2; text-align: center; color: var(--text); }
+.rtm-pair .tk.map { background: var(--db-navy-200); }
+.rtm-pair .tk.st { background: var(--db-navy-300); }
+.rtm-pair .tk.drv { padding: 8px; background: var(--db-navy-800); color: #fff; font-size: 12.5px; }
+.rtm-pair .tk.drv span { display: flex; flex-direction: column; align-items: center; }
+.rtm-pair .tk.drv b { font-size: 14px; margin-bottom: 4px; }
+.rtm-pair .cap { position: absolute; bottom: 44px; font: 500 12px/1.2 var(--font-mono); color: var(--text-muted); }
+.rtm-pair .rec { position: absolute; display: flex; align-items: center; gap: 6px; font: 600 12px/1 var(--font-sans); color: var(--accent-text); white-space: nowrap; }
+.rtm-pair .rec i { width: 12px; height: 12px; border-radius: 50%; background: var(--accent); }
+.rtm-pair .lat { position: absolute; height: 8px; border-radius: 4px; background: var(--accent); }
+.rtm-pair .lat-l { position: absolute; font: 600 12px/1 var(--font-sans); color: var(--accent-text); white-space: nowrap; }
+.rtm-pair .card.side { display: flex; flex-direction: column; }
+.rtm-pair .card.side ul { list-style: none; padding: 0; margin: 10px 0 0; flex: 1; display: flex; flex-direction: column; justify-content: space-evenly; }
+.rtm-pair .card.side li { font-size: var(--fs-body); line-height: 1.4; color: var(--text-muted); padding-left: 14px; position: relative; }
+.rtm-pair .card.side li::before { content: ""; position: absolute; left: 0; top: 9px; width: 7px; height: 2px; background: var(--db-navy-500); }
+
+/* Micro-batch: two short jobs, stage after stage, with the driver between them. */
+#slide-3 .d1 { left: 18px; top: 136px; width: 100px; height: 150px; }
+#slide-3 .m1, #slide-3 .n1, #slide-3 .s1, #slide-3 .t1 { top: 56px; }
+#slide-3 .m2, #slide-3 .n2, #slide-3 .s2, #slide-3 .t2 { top: 128px; }
+#slide-3 .m3, #slide-3 .n3, #slide-3 .s3, #slide-3 .t3 { top: 200px; }
+#slide-3 .m4, #slide-3 .n4, #slide-3 .s4, #slide-3 .t4 { top: 272px; }
+#slide-3 .tk.map, #slide-3 .tk.st { width: 80px; height: 52px; }
+#slide-3 .m1, #slide-3 .m2, #slide-3 .m3, #slide-3 .m4 { left: 132px; }
+#slide-3 .s1, #slide-3 .s2, #slide-3 .s3, #slide-3 .s4 { left: 222px; }
+#slide-3 .d2 { left: 318px; top: 136px; width: 112px; height: 150px; }
+#slide-3 .n1, #slide-3 .n2, #slide-3 .n3, #slide-3 .n4 { left: 444px; }
+#slide-3 .t1, #slide-3 .t2, #slide-3 .t3, #slide-3 .t4 { left: 534px; }
+#slide-3 .split { position: absolute; left: 374px; top: 16px; bottom: 64px; border-left: 1.5px dashed var(--db-navy-400); }
+#slide-3 .c1 { left: 18px; } #slide-3 .c2 { left: 444px; }
+#slide-3 .rec { left: 150px; top: 22px; }
+#slide-3 .lat { left: 155px; width: 459px; top: 346px; }
+#slide-3 .lat-l { left: 155px; top: 362px; }
+
+/* Real-Time Mode: one long batch, every stage running at once. */
+#slide-4 .d1 { left: 18px; top: 136px; width: 100px; height: 150px; }
+#slide-4 .tk.map, #slide-4 .tk.st { left: 132px; width: 448px; height: 30px; }
+#slide-4 .m1 { top: 48px; } #slide-4 .m2 { top: 84px; } #slide-4 .m3 { top: 120px; } #slide-4 .m4 { top: 156px; }
+#slide-4 .s1 { top: 216px; } #slide-4 .s2 { top: 252px; } #slide-4 .s3 { top: 288px; } #slide-4 .s4 { top: 324px; }
+#slide-4 .shuffle { position: absolute; left: 132px; width: 448px; top: 194px; text-align: center; font: 500 12px/1 var(--font-mono); color: var(--text-muted); }
+#slide-4 .shuffle::before, #slide-4 .shuffle::after { content: "\2193"; margin: 0 10px; }
+#slide-4 .d2 { left: 594px; top: 136px; width: 112px; height: 150px; }
+#slide-4 .c1 { left: 18px; }
+#slide-4 .rec { left: 150px; top: 22px; }
+#slide-4 .lat { left: 155px; width: 24px; top: 372px; }
+#slide-4 .lat-l { left: 188px; top: 370px; }
+</style>
+<div class="slide slide-content mb-loop" id="slide-5" data-slide-id="18718100" data-play="cycle" data-play-every="1300" data-hold0="1.3" data-hold3="1.5" data-hold5="2">
+  <div class="eyebrow">Introduction to streaming</div>
+  <h2>Every trigger moves one micro-batch end to end</h2>
+  <div class="lead">Offsets are logged <b>before</b> the batch runs and committed <b>after</b> it lands, so a restart replays only the unfinished batch.</div>
+  <div class="mb">
+    <div class="box src">
+      <div class="box-hd">Kafka topic <span>orders</span></div>
+      <div class="parts">
+        <div class="part"><span class="pn">p0</span><i class="cell d"></i><i class="cell d"></i><i class="cell d"></i><i class="cell b"></i><i class="cell b"></i><i class="cell b"></i><i class="cell n" data-step="2" data-effect="grow"></i><i class="cell n" data-step="5" data-effect="grow"></i></div>
+        <div class="part"><span class="pn">p1</span><i class="cell d"></i><i class="cell d"></i><i class="cell d"></i><i class="cell b"></i><i class="cell b"></i><i class="cell b"></i><i class="cell n" data-step="3" data-effect="grow"></i></div>
+        <div class="part"><span class="pn">p2</span><i class="cell d"></i><i class="cell d"></i><i class="cell d"></i><i class="cell b"></i><i class="cell b"></i><i class="cell b"></i><i class="cell n" data-step="4" data-effect="grow"></i><i class="cell n" data-step="5" data-effect="grow"></i></div>
+      </div>
+      <div class="legend"><span><i class="cell d"></i>committed</span><span><i class="cell b sel"></i>in batch 42</span><span><i class="cell n"></i>new</span></div>
+    </div>
+    <div class="arrow">read</div>
+    <div class="box eng">
+      <div class="box-hd">Structured Streaming <span>every 10 s</span></div>
+      <div class="eng-body">
+        <div class="batch-l" data-step="2">Batch 42</div>
+        <div class="bar"><div class="fill-bar" data-step="3" data-effect="draw"></div></div>
+        <div class="eng-note"><span data-step-out="3">waiting for the trigger</span><span data-step="3" data-step-out="4">transforming 9 records</span><span data-step="4">done in 1.4 s</span></div>
+      </div>
+    </div>
+    <div class="arrow">write</div>
+    <div class="box sink">
+      <div class="box-hd">Table <span>orders_bronze</span></div>
+      <div class="ver"><b>v40</b>append, 7 rows</div>
+      <div class="ver"><b>v41</b>append, 8 rows</div>
+      <div class="ver new" data-step="4"><b>v42</b>append, 9 rows</div>
+    </div>
+    <div class="pkt-pos"><div class="pkt" data-step="2" data-step-out="5" data-effect="fade">batch 42 · 9 records</div></div>
+    <div class="ckpt">
+      <div class="ck-k">Checkpoint</div>
+      <div class="ck-col">
+        <div class="ck-hd">offsets/ <span>before the batch runs</span></div>
+        <div class="ck-row">41 &nbsp;p0 0-2 · p1 0-2 · p2 0-2</div>
+        <div class="ck-row now" data-step="1">42 &nbsp;p0 3-5 · p1 3-5 · p2 3-5</div>
+      </div>
+      <div class="ck-col">
+        <div class="ck-hd">commits/ <span>after it lands</span></div>
+        <div class="ck-row">41 &nbsp;committed</div>
+        <div class="ck-row now" data-step="5">42 &nbsp;committed</div>
+      </div>
+    </div>
+  </div>
+  <aside class="speaker-notes">This slide plays on a cycle: it runs one trigger, holds the finished batch, and starts again. Press A to stop it and walk the steps with ← and →; A again resumes the cycle.</aside>
+</div>
+<style>
+.mb-loop .lead { margin-top: -18px; font-size: var(--fs-lead); color: var(--text-muted); }
+.mb-loop .lead b { color: var(--heading); }
+.mb-loop .mb { position: relative; flex: 1; min-height: 0; margin-top: 18px; display: grid; grid-template-columns: 330px 70px 1fr 70px 280px; grid-template-rows: 1fr auto; gap: 14px 0; }
+.mb-loop .box { background: var(--surface); border-radius: var(--radius-card); box-shadow: var(--shadow-sm); padding: 12px 16px; display: flex; flex-direction: column; }
+.mb-loop .box-hd { display: flex; justify-content: space-between; align-items: baseline; font-size: var(--fs-card-heading); font-weight: 700; color: var(--heading); margin-bottom: 10px; }
+.mb-loop .box-hd span { font: 500 12px/1 var(--font-mono); color: var(--text-muted); }
+.mb-loop .src { border-top: 4px solid var(--db-navy-500); }
+.mb-loop .eng { border-top: 4px solid var(--db-navy-800); }
+.mb-loop .sink { border-top: 4px solid var(--db-green-600); }
+.mb-loop .parts { display: flex; flex-direction: column; gap: 10px; flex: 1; justify-content: center; }
+.mb-loop .part { display: flex; align-items: center; gap: 6px; }
+.mb-loop .pn { width: 26px; font: 500 12px/1 var(--font-mono); color: var(--text-muted); }
+.mb-loop .cell { display: inline-block; width: 24px; height: 24px; border-radius: 4px; border: 2px solid var(--db-navy-300); background: var(--surface); }
+.mb-loop .cell.d { background: var(--db-navy-800); border-color: var(--db-navy-800); }
+.mb-loop .cell.b { background: var(--db-navy-800); border-color: var(--db-navy-800); transition: background-color var(--motion-duration) var(--motion-ease), border-color var(--motion-duration) var(--motion-ease); }
+.mb-loop .cell.sel { background: var(--db-lava-200); border-color: var(--accent); }
+/* The batch's records by step: final frame committed; in flight while it runs; picked when the
+   trigger fires; plain new records before that. */
+.mb-loop[data-before~="5"] .part .cell.b { background: var(--db-lava-200); border-color: var(--accent); }
+.mb-loop[data-before~="2"] .part .cell.b { background: var(--surface); border-color: var(--accent); }
+.mb-loop[data-before~="1"] .part .cell.b { background: var(--surface); border-color: var(--db-navy-300); }
+.mb-loop .legend { display: flex; gap: 14px; margin-top: 10px; font-size: var(--fs-caption); color: var(--text-muted); }
+.mb-loop .legend span { display: inline-flex; align-items: center; gap: 6px; }
+.mb-loop .legend .cell { width: 14px; height: 14px; border-width: 1.5px; }
+.mb-loop .arrow { position: relative; align-self: center; text-align: center; font-size: var(--fs-caption); color: var(--text-muted); transform: translateY(-14px); }
+.mb-loop .arrow::after { content: ""; position: absolute; left: 8px; right: 14px; top: calc(100% + 6px); height: 2px; background: var(--text-subtle); }
+.mb-loop .arrow::before { content: ""; position: absolute; right: 6px; top: calc(100% + 1px); border-left: 10px solid var(--text-subtle); border-top: 6px solid transparent; border-bottom: 6px solid transparent; }
+.mb-loop .eng-body { flex: 1; display: flex; flex-direction: column; gap: 12px; }
+.mb-loop .eng-body .bar { margin-top: auto; }
+.mb-loop .batch-l { font-size: 22px; font-weight: 700; color: var(--heading); }
+.mb-loop .bar { height: 10px; border-radius: 5px; background: var(--db-navy-200); overflow: hidden; }
+.mb-loop .fill-bar { height: 100%; background: var(--db-navy-800); --motion-duration: 1300ms; }
+.mb-loop .eng-note { display: inline-grid; font-size: var(--fs-small); color: var(--text-muted); }
+.mb-loop .eng-note > span { grid-area: 1 / 1; }
+.mb-loop .ver { display: flex; gap: 12px; align-items: center; height: 36px; padding: 0 10px; border-radius: 6px; font-size: var(--fs-small); color: var(--text); }
+.mb-loop .ver + .ver { margin-top: 6px; }
+.mb-loop .ver b { font-family: var(--font-mono); font-size: 13px; color: var(--heading); }
+.mb-loop .ver.new { background: var(--db-green-100); }
+/* The batch chip by step: it leaves the topic when read, waits in the engine, travels to the table. */
+.mb-loop .pkt-pos { position: absolute; top: 158px; left: 826px; transition: left 900ms var(--motion-ease); }
+.mb-loop[data-before~="4"] .pkt-pos { left: 494px; }
+.mb-loop[data-before~="2"] .pkt-pos { left: 300px; }
+.mb-loop .pkt { padding: 5px 10px; border-radius: 999px; background: var(--accent-text); color: #fff; font: 600 12px/1 var(--font-sans); white-space: nowrap; box-shadow: var(--shadow-md); }
+.mb-loop .ckpt { grid-column: 1 / -1; display: grid; grid-template-columns: 110px 1fr 1fr; gap: 20px; align-items: start; padding: 12px 16px; border-radius: var(--radius-sm); background: var(--surface-muted); }
+.mb-loop .ck-k { font: 500 var(--fs-label)/1.6 var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--heading); }
+.mb-loop .ck-hd { font: 700 14px/1.4 var(--font-mono); color: var(--heading); margin-bottom: 4px; }
+.mb-loop .ck-hd span { font: 400 12px/1 var(--font-sans); color: var(--text-muted); margin-left: 6px; }
+.mb-loop .ck-row { font: 13px/1.7 var(--font-mono); color: var(--text-muted); }
+.mb-loop .ck-row.now { color: var(--heading); font-weight: 500; }
+</style>
+</body></html>

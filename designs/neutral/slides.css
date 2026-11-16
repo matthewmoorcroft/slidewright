@@ -1,0 +1,1656 @@
+/* Neutral slide components: the 1280x720 frame, slide-type scaffolds and reusable parts with no
+   brand motif. Every colour, size and shadow is a token from colors_and_type.css. This file is
+   the reference for the component classes every pack provides. */
+
+/* The reset is scoped to slide content and has zero specificity, so component rules win and
+   nothing reaches the host page (tellr's frame contract: no universal box-sizing rule). */
+:where(.slide, .slide *, .slide *::before, .slide *::after) {
+  box-sizing: border-box;
+}
+:where(.slide *) {
+  margin: 0;
+  padding: 0;
+}
+
+/* A stacked deck: backdrop, slides centred with gaps. Only on <body class="deck">, so a
+   single-slide host (a template preview or tellr's frame) keeps its own page layout. */
+body.deck {
+  margin: 0;
+  font-family: var(--font-sans);
+  background: var(--deck-backdrop);
+  color: var(--text);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 32px;
+  padding: 32px 0;
+}
+
+.slide {
+  width: 1280px;
+  height: 720px;
+  overflow: hidden;
+  position: relative;
+  flex-shrink: 0;
+  background: var(--slide-bg);
+  color: var(--text);
+  font-family: var(--font-sans);
+}
+.speaker-notes {
+  display: none;
+}
+
+/* ===== Slide-type scaffolds (set one on each slide alongside .slide) ===== */
+
+/* Cover: big title with one accent word and a one-line subtitle. */
+.slide-cover {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 0 var(--slide-pad-x);
+}
+.slide-cover h1 {
+  font-size: var(--fs-display);
+  font-weight: 700;
+  color: var(--heading);
+  line-height: 1.05;
+  margin-bottom: 16px;
+  position: relative;
+  z-index: 1;
+}
+.slide-cover h1 span {
+  color: var(--accent);
+}
+.slide-cover .subtitle {
+  font-size: var(--fs-subheading);
+  color: var(--text-muted);
+  position: relative;
+  z-index: 1;
+}
+.slide-cover .logo {
+  position: absolute;
+  top: 48px;
+  left: var(--slide-pad-x);
+  height: 32px;
+  z-index: 1;
+}
+
+/* Section divider: inverse ground, centred title, accent base bar. */
+.slide-section {
+  background: var(--slide-bg-inverse);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+.slide-section h2 {
+  font-size: var(--fs-title);
+  font-weight: 700;
+  color: var(--text-inverse);
+  line-height: 1.1;
+  position: relative;
+  z-index: 1;
+}
+.slide-section .accent-bar {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: 6px;
+  background: var(--accent);
+}
+.slide-section .logo-bottom {
+  position: absolute;
+  bottom: 48px;
+  left: var(--slide-pad-x);
+  height: 24px;
+  z-index: 1;
+}
+
+/* Content: the workhorse. Eyebrow, insight title, body; logo top-right. */
+.slide-content {
+  padding: var(--slide-pad-y) var(--slide-pad-x);
+  display: flex;
+  flex-direction: column;
+}
+.slide-content h2 {
+  font-size: var(--fs-heading);
+  font-weight: 700;
+  color: var(--heading);
+  line-height: 1.15;
+  margin-bottom: 32px;
+}
+
+/* Inverse modifier for a high-impact slide or cover. */
+.slide.dark {
+  background: var(--slide-bg-inverse);
+  color: var(--text-inverse-muted);
+}
+.slide.dark h1,
+.slide.dark h2,
+.slide.dark h3 {
+  color: var(--text-inverse);
+}
+.slide.dark .subtitle {
+  color: var(--text-inverse-muted);
+}
+
+/* Eyebrow kicker and logo (usable on any slide). */
+.eyebrow {
+  font-size: var(--fs-label);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  color: var(--accent);
+  margin-bottom: 12px;
+}
+.deck-logo {
+  position: absolute;
+  top: 48px;
+  right: var(--slide-pad-x);
+  height: 28px;
+}
+
+/* ===== Reusable components ===== */
+
+.subtitle {
+  font-size: var(--fs-subheading);
+  color: var(--text-muted);
+}
+
+/* Accent-dot bullet list. */
+.bullet-list {
+  list-style: none;
+}
+.bullet-list li {
+  font-size: var(--fs-body);
+  color: var(--text);
+  line-height: 1.6;
+  padding: 6px 0 6px 24px;
+  position: relative;
+}
+.bullet-list li::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 14px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.bullet-list li.indent {
+  padding-left: 48px;
+  font-size: var(--fs-small);
+  color: var(--text-muted);
+}
+.bullet-list li.indent::before {
+  left: 24px;
+  width: 6px;
+  height: 6px;
+  background: var(--line);
+}
+.dark .bullet-list li {
+  color: var(--text-inverse-muted);
+}
+
+/* Columns. */
+.two-col {
+  display: flex;
+  gap: 48px;
+  flex: 1;
+  min-height: 0;
+}
+.two-col .col {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Card. */
+.card {
+  background: var(--surface);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-md);
+  padding: 24px;
+}
+.card h3 {
+  font-size: var(--fs-subheading);
+  font-weight: 700;
+  color: var(--heading);
+  margin-bottom: 8px;
+}
+.card p {
+  font-size: var(--fs-body);
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+
+/* Tag or chip. */
+.tag {
+  display: inline-block;
+  background: var(--surface-muted);
+  color: var(--heading);
+  font-size: var(--fs-label);
+  font-weight: 500;
+  padding: 8px 16px;
+  border-radius: var(--radius-sm);
+}
+
+/* Code block with syntax colours. */
+.code-block {
+  background: var(--code-bg);
+  border-radius: var(--radius-sm);
+  padding: 24px;
+  font-family: var(--font-mono);
+  font-size: var(--fs-small);
+  color: var(--code-text);
+  line-height: 1.7;
+  overflow: hidden;
+  white-space: pre;
+}
+.code-block .kw {
+  color: var(--code-keyword);
+}
+.code-block .str {
+  color: var(--code-string);
+}
+.code-block .fn {
+  color: var(--code-function);
+}
+.code-block .cm {
+  color: var(--code-comment);
+}
+
+/* Check and cross status marks. */
+.check-mark,
+.x-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  font-size: 24px;
+  font-weight: 700;
+}
+/* The tint carries the colour; the mark takes a deep shade so it keeps 4.5:1. */
+.check-mark {
+  background: color-mix(in srgb, var(--positive) 12%, var(--white));
+  color: var(--green-800);
+}
+.x-mark {
+  background: color-mix(in srgb, var(--negative) 12%, var(--white));
+  color: var(--red-800);
+}
+
+/* Diagram box (flows and architecture built from divs) and its colour variants. */
+.diagram-box {
+  border-radius: var(--radius-sm);
+  padding: 12px 16px;
+  font-size: var(--fs-caption);
+  font-weight: 500;
+  text-align: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.diagram-box.inverse {
+  background: var(--slide-bg-inverse);
+  color: var(--text-inverse);
+}
+.diagram-box.accent {
+  background: var(--accent);
+  color: var(--accent-contrast);
+}
+.diagram-box.positive {
+  background: var(--positive);
+  color: var(--white);
+}
+.diagram-box.muted {
+  background: var(--surface-muted);
+  color: var(--heading);
+}
+.diagram-box.outline {
+  background: var(--surface);
+  color: var(--heading);
+  border: 1px solid var(--line);
+}
+.arrow-right {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--accent);
+  font-size: 24px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+/* Table: inverse header, subtle rows. */
+.slide table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  background: var(--surface);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-sm);
+}
+.slide thead th {
+  background: var(--slide-bg-inverse);
+  color: var(--text-inverse);
+}
+.slide thead th:first-child {
+  border-top-left-radius: var(--radius);
+}
+.slide thead th:last-child {
+  border-top-right-radius: var(--radius);
+}
+.slide th {
+  padding: 12px 16px;
+  text-align: left;
+  font-size: var(--fs-caption);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.slide td {
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--surface-muted);
+  color: var(--text);
+  font-size: var(--fs-small);
+}
+.slide tr:last-child td {
+  border-bottom: none;
+}
+
+/* Chart canvas wrapper: an explicit height so Chart.js can size the canvas. */
+.chart-container {
+  position: relative;
+  height: 300px;
+}
+
+/* Structural safety: inline diagram SVGs and embedded images never exceed the fixed frame.
+   A viewBox-only <svg> otherwise stretches to the full content width; icons are exempt. */
+.slide svg:not(.icon) {
+  max-width: 100%;
+  max-height: 400px;
+  display: block;
+  margin-left: auto;
+  margin-right: auto;
+}
+.slide-content img:not(.deck-logo):not(.logo) {
+  max-width: 100%;
+  max-height: 440px;
+}
+
+/* Footer and page number. */
+.slide-footer {
+  position: absolute;
+  bottom: 32px;
+  left: var(--slide-pad-x);
+  right: var(--slide-pad-x);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-family: var(--font-mono);
+  font-size: var(--fs-caption);
+  color: var(--text-subtle);
+}
+.footer-num {
+  font-family: var(--font-mono);
+  position: absolute;
+  bottom: 32px;
+  right: var(--slide-pad-x);
+  font-size: var(--fs-caption);
+  color: var(--text-subtle);
+}
+
+/* ===== Inline SVG icons ===== */
+
+/* Icons size at 1em and inherit colour; tint with `color` on the icon or a parent. */
+.icon {
+  width: 1em;
+  height: 1em;
+  display: inline-block;
+  vertical-align: -0.125em;
+  color: inherit;
+  flex-shrink: 0;
+}
+.icon-accent {
+  color: var(--accent);
+}
+.icon-muted {
+  color: var(--text-muted);
+}
+.icon-positive {
+  color: var(--positive);
+}
+.icon-negative {
+  color: var(--negative);
+}
+
+/* The lead line under a slide title: the point the slide makes, in one or two lines. */
+.lead {
+  margin-top: -12px;
+  margin-bottom: 28px;
+  color: var(--text-muted);
+  font-size: var(--fs-subheading);
+  line-height: 1.4;
+  max-width: 1080px;
+}
+.lead b {
+  color: var(--heading);
+}
+
+/* ===== Flow diagrams: boxes, labelled arrows and groups in HTML ===== */
+/* Their text stays live text in PowerPoint and Google Slides, which an SVG with text in it does
+   not. A .flow runs left to right (.vertical: top to bottom); a .flow-arrow carries the label of
+   what moves along it; a .flow-group draws a box around the parts it contains instead of joining
+   them with an arrow. */
+.flow {
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+}
+.flow.vertical {
+  flex-direction: column;
+  align-items: stretch;
+}
+.flow-node {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 0;
+  padding: 18px 20px;
+  border: 1.5px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: var(--fs-body);
+  line-height: 1.35;
+  text-align: center;
+}
+.flow-node b {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--heading);
+  font-size: var(--fs-subheading);
+}
+.flow-node.accent {
+  border-color: var(--accent);
+}
+.flow-node.inverse {
+  border-color: var(--slide-bg-inverse);
+  background: var(--slide-bg-inverse);
+  color: var(--text-inverse-muted);
+}
+.flow-node.inverse b {
+  color: var(--text-inverse);
+}
+.flow-arrow {
+  position: relative;
+  flex: 0 0 auto;
+  align-self: center;
+  min-width: 96px;
+  padding: 0 14px 16px 4px;
+  color: var(--text-muted);
+  font-size: var(--fs-caption);
+  line-height: 1.3;
+  text-align: center;
+}
+.flow-arrow::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 10px;
+  bottom: 5px;
+  height: 2px;
+  background: var(--text-subtle);
+}
+.flow-arrow::before {
+  content: "";
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  border-top: 6px solid transparent;
+  border-bottom: 6px solid transparent;
+  border-left: 11px solid var(--text-subtle);
+}
+.flow.vertical > .flow-arrow {
+  align-self: stretch;
+  min-width: 0;
+  min-height: 52px;
+  padding: 8px 0 18px 22px;
+  text-align: left;
+}
+.flow.vertical > .flow-arrow::after {
+  top: 0;
+  right: auto;
+  bottom: 10px;
+  left: 5px;
+  width: 2px;
+  height: auto;
+}
+.flow.vertical > .flow-arrow::before {
+  right: auto;
+  left: 0;
+  border-top: 11px solid var(--text-subtle);
+  border-right: 6px solid transparent;
+  border-bottom: 0;
+  border-left: 6px solid transparent;
+}
+.flow-group {
+  position: relative;
+  display: flex;
+  flex: 2 1 0;
+  flex-direction: column;
+  min-width: 0;
+  padding: 26px 16px 16px;
+  border: 1.5px dashed var(--line);
+  border-radius: var(--radius);
+}
+.flow-group > .flow {
+  flex: 1;
+}
+.flow-group-label {
+  position: absolute;
+  top: -10px;
+  left: 16px;
+  padding: 0 8px;
+  background: var(--slide-bg);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--fs-label);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+/* A return arrow: a U under a flow, from one node back to another (approvals feeding back, a
+   retry), inside a .flow-loop that holds the flow and the arrow. --from and --to are where the
+   arrow's two legs stand, as a share of the flow's width (a node's centre); the head points up
+   into the --to node. The U is drawn with borders, so PowerPoint and Google Slides keep its
+   lines as shapes; only the small head becomes a picture. */
+.flow-loop {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.flow-loop > .flow {
+  flex: 1 1 auto;
+}
+.flow-return {
+  --from: 80%;
+  --to: 20%;
+  display: flex;
+  flex: 0 0 auto;
+  align-items: flex-end;
+  justify-content: center;
+  width: calc(max(var(--from), var(--to)) - min(var(--from), var(--to)));
+  height: 48px;
+  margin-top: 16px;
+  margin-left: min(var(--from), var(--to));
+  padding: 0 16px 6px;
+  border: 2px solid var(--text-subtle);
+  border-top: 0;
+  color: var(--text-muted);
+  font-size: var(--fs-caption);
+  line-height: 1.3;
+  text-align: center;
+}
+.flow-return-head {
+  position: absolute;
+  bottom: 48px;
+  left: calc(var(--to) - 7px);
+  width: 14px;
+  height: 12px;
+  background: var(--text-subtle);
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
+}
+
+/* ===== Card components: grids of cards in track colours, kickers, labelled items, steps ===== */
+/* A grid of cards that fills the slide below the title. */
+.card-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  margin-top: 24px;
+  flex: 1;
+  min-height: 0;
+  align-content: stretch;
+}
+.card-grid.cols-2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.card-grid.cols-4 {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+/* A card in a track: its top border carries the track's colour, and so does any icon tile in it. */
+.track-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  background: var(--surface);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-sm);
+  border-top: 4px solid var(--track, var(--line));
+  padding: 16px 20px;
+}
+.track-card h3 {
+  font-size: var(--fs-card-heading);
+  font-weight: 700;
+  color: var(--heading);
+  line-height: 1.25;
+}
+.track-card ul {
+  list-style: none;
+}
+.track-card li {
+  font-size: var(--fs-small);
+  line-height: 1.4;
+  color: var(--text-muted);
+  padding: 3px 0;
+}
+.track-1 {
+  --track: var(--track-1);
+}
+.track-2 {
+  --track: var(--track-2);
+}
+.track-3 {
+  --track: var(--track-3);
+}
+.track-caution {
+  --track: var(--caution);
+}
+.track-card.track-emphasis {
+  --track: var(--emphasis);
+  background: var(--emphasis);
+}
+.track-card.track-emphasis h3,
+.track-card.track-emphasis li,
+.track-card.track-emphasis b {
+  color: var(--text-inverse);
+}
+
+/* A mono kicker above a card's content. */
+.kicker {
+  font-family: var(--font-mono);
+  font-size: var(--fs-badge);
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+/* Short labelled items: a name, then one short line, separated by rules. */
+.cap-list {
+  list-style: none;
+}
+.cap {
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+}
+.cap:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+.cap-name {
+  font-size: var(--fs-small);
+  font-weight: 700;
+  color: var(--heading);
+  line-height: 1.3;
+}
+.cap-desc {
+  font-size: var(--fs-small);
+  color: var(--text-muted);
+  line-height: 1.35;
+}
+
+/* An icon on a tinted tile, in its track's colour (the primary track unless one is set). */
+.icon-tile {
+  width: 48px;
+  height: 48px;
+  flex-shrink: 0;
+  border-radius: var(--radius-card);
+  background: color-mix(in srgb, var(--track, var(--track-1)) 12%, transparent);
+  color: var(--track, var(--track-1));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 26px;
+}
+
+/* A step number: every step in one colour. */
+.step-num {
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--emphasis);
+  color: var(--text-inverse);
+  font-size: var(--fs-small);
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* ===== Layouts every pack shares (every pack carries the same block) ===== */
+/* Each template uses these classes, so a deck built from any pack's templates fills the frame and
+   passes `deck check`. Colours are semantic tokens only. */
+
+/* A section divider stacks its kicker over its title. */
+.slide-section {
+  flex-direction: column;
+}
+/* The line above a divider's title: the section a subsection divider belongs to, or "Appendix". */
+.divider-kicker {
+  position: relative;
+  z-index: 1;
+  margin-bottom: 16px;
+  font-family: var(--font-mono);
+  font-size: var(--fs-label);
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-inverse-muted);
+}
+/* Subsection divider: lighter than a section divider, on the slide ground, naming its section. */
+.slide-section.subsection {
+  background: var(--slide-bg);
+  align-items: flex-start;
+  text-align: left;
+  padding: 0 var(--slide-pad-x);
+}
+.slide-section.subsection h2 {
+  color: var(--heading);
+}
+.slide-section.subsection .divider-kicker {
+  color: var(--accent-text, var(--accent));
+}
+.slide-section.subsection .accent-bar {
+  top: 0;
+  right: auto;
+  width: 8px;
+  height: auto;
+}
+/* Appendix divider: a quiet ground, so the end of the talk is plain to see. */
+.slide-section.appendix {
+  background: var(--surface-muted);
+}
+.slide-section.appendix h2 {
+  color: var(--heading);
+}
+.slide-section.appendix .divider-kicker {
+  color: var(--text-muted);
+}
+.slide-section.appendix .accent-bar {
+  background: var(--line);
+}
+/* An appendix slide's eyebrow (APPENDIX · SECTION) is quieter than the talk's. */
+.eyebrow.appendix {
+  color: var(--text-muted);
+}
+
+/* A layout that takes the rest of the slide under the title and lead line. */
+.fill {
+  flex: 1;
+  min-height: 0;
+  margin-top: 24px;
+}
+/* A column that spreads its items down its height instead of stacking them at the top, and one
+   that centres them. */
+.spread {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-around;
+}
+.middle {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+/* Cards that stretch spread their items, so a tall card never leaves its bottom empty. */
+.track-card > ul,
+.track-card > .cap-list,
+.card > .bullet-list {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-around;
+}
+.track-card li {
+  font-size: var(--fs-body);
+}
+.card {
+  display: flex;
+  flex-direction: column;
+}
+
+/* "Applies to" chips: which tracks or products a card covers, at the foot of the card. */
+.applies {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  font-size: var(--fs-label);
+  color: var(--text-muted);
+}
+.applies .tag {
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--surface-muted);
+  color: var(--heading);
+  font-size: var(--fs-label);
+}
+
+/* Pros and cons: one mark per line, the line in body copy. */
+.mark-list {
+  list-style: none;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-around;
+  gap: 8px;
+}
+.mark-list li {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  font-size: var(--fs-body);
+  line-height: 1.4;
+  color: var(--text);
+}
+.mark-list .check-mark,
+.mark-list .x-mark {
+  width: 26px;
+  height: 26px;
+  font-size: 15px;
+  flex-shrink: 0;
+}
+
+/* Decision table: options down the side, criteria across, one recommended column. */
+.table-fill {
+  display: flex;
+  flex-direction: column;
+}
+.table-fill > table {
+  flex: 1;
+  height: 100%;
+}
+.slide table.decision th {
+  font-size: var(--fs-small);
+  letter-spacing: 0.02em;
+}
+.slide table.decision td {
+  font-size: var(--fs-body);
+  line-height: 1.35;
+}
+.slide table.decision td:first-child {
+  font-weight: 700;
+  color: var(--heading);
+}
+.slide table.decision th.recommended {
+  background: var(--accent);
+  color: var(--accent-contrast);
+}
+.slide table.decision td.recommended {
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+  color: var(--heading);
+}
+
+/* Data table: plain rows of figures. The first column names each row, and a .num column (header
+   and cells) is right-aligned in tabular figures so the digits line up down the column. No
+   status column and no highlighted row: a recommendation is the decision table's job. */
+.slide table.data th {
+  font-size: var(--fs-small);
+  letter-spacing: 0.02em;
+}
+.slide table.data td {
+  font-size: var(--fs-body);
+  line-height: 1.35;
+}
+.slide table.data td:first-child {
+  font-weight: 700;
+  color: var(--heading);
+}
+.slide table.data .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Metric strip: two to four big numbers, each with what it counts and, under a rule, how it was
+   measured. The three sit together in the middle of the card, so a tall card has no hole between
+   the number and its note. Text stays editable. */
+.metric-strip {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 20px;
+}
+.metric {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 16px;
+  min-width: 0;
+  padding: 32px 28px 32px 26px;
+  background: var(--surface);
+  border-radius: var(--radius-card, var(--radius));
+  box-shadow: var(--shadow-sm);
+  border-left: 6px solid var(--track, var(--accent));
+}
+.metric-value {
+  font-size: calc(var(--fs-display) * 1.25);
+  font-weight: 700;
+  line-height: 1;
+  color: var(--heading);
+}
+.metric-label {
+  font-size: var(--fs-subheading, var(--fs-body));
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--heading);
+}
+.metric-note {
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+  font-size: var(--fs-body);
+  line-height: 1.4;
+  color: var(--text-muted);
+}
+
+/* Code with callouts: the code on the left, numbered notes and why it matters on the right. */
+.code-callout {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: 32px;
+}
+.code-callout .code-block {
+  font-size: var(--fs-small);
+}
+.code-callout > div {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+.callout-notes {
+  flex: 1;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-around;
+  gap: 16px;
+}
+.callout-notes li {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  font-size: var(--fs-body);
+  line-height: 1.4;
+  color: var(--text);
+}
+.callout-notes li .step-num {
+  width: 28px;
+  height: 28px;
+}
+.why {
+  padding: 16px 20px;
+  border-left: 4px solid var(--accent);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  font-size: var(--fs-body);
+  line-height: 1.4;
+  color: var(--heading);
+}
+
+/* Flow node with a product icon above its name. */
+.flow-node > .icon,
+.flow-node > .flow-icon {
+  display: block;
+  width: 40px;
+  height: 40px;
+  margin: 0 auto 10px;
+  font-size: 40px;
+}
+
+/* Agenda built from the deck's structure: one item per section, its subsections under it. */
+.agenda {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-rows: minmax(0, 1fr);
+  gap: 16px 48px;
+}
+.agenda-item {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 16px 0;
+  border-top: 1px solid var(--line);
+}
+.agenda-title {
+  font-size: var(--fs-subheading);
+  font-weight: 700;
+  color: var(--heading);
+}
+.agenda-subs {
+  list-style: none;
+  margin-top: 4px;
+}
+.agenda-subs li {
+  font-size: var(--fs-body);
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
+/* ===== More layouts: one number, a quote, a 2x2, a timeline, a bento, from-to rows, steps and
+   architecture lanes. Each keeps the full-slide card look; colours are semantic tokens only. ===== */
+
+/* Tiles: a card grid with roomier cards, a numbered kicker and ruled rows that share the card's
+   height, so a tall card is filled by its rows rather than by gaps between them. */
+.card-grid.tiles {
+  gap: 20px;
+}
+.card-grid.tiles > .track-card {
+  gap: 12px;
+  padding: 28px 28px 20px;
+}
+.card-grid.tiles > .track-card > h3 {
+  font-size: var(--fs-subheading);
+}
+.card-grid.tiles > .track-card > .cap-desc {
+  font-size: var(--fs-body);
+  line-height: 1.4;
+}
+.card-num {
+  font-family: var(--font-mono);
+  font-size: var(--fs-label);
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  color: var(--text-muted);
+}
+.card-grid.tiles > .track-card > ul,
+.milestone > .track-card > ul,
+.steps-layout > .track-card > ul {
+  justify-content: stretch;
+  margin-top: 4px;
+}
+.card-grid.tiles > .track-card > ul > li,
+.milestone > .track-card > ul > li,
+.steps-layout > .track-card > ul > li {
+  flex: 1 1 0;
+  padding: 12px 0 0;
+  border-top: 1px solid var(--line);
+  color: var(--text);
+}
+.steps-layout > .track-card.track-emphasis > ul > li {
+  border-top-color: color-mix(in srgb, var(--text-inverse) 25%, transparent);
+  color: var(--text-inverse);
+}
+/* A kicker on the navy emphasis card keeps its contrast. */
+.track-card.track-emphasis .kicker {
+  color: var(--text-inverse-muted);
+}
+.card-grid.tiles .icon-tile {
+  width: 56px;
+  height: 56px;
+  font-size: 30px;
+  margin-bottom: 4px;
+}
+
+/* One big number: the number and what it counts on the left, the facts that back it on the right.
+   The number is a .metric-value, so the checks that hold a metric to one line hold it too. */
+.hero-metric {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: 20px;
+}
+.hero-main {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 16px;
+  min-width: 0;
+  padding: 32px 40px;
+  background: var(--surface);
+  border-radius: var(--radius-card, var(--radius));
+  box-shadow: var(--shadow-sm);
+  border-left: 6px solid var(--track, var(--accent));
+}
+.hero-main .metric-value {
+  font-size: calc(var(--fs-display) * 2.25);
+  letter-spacing: -0.02em;
+}
+.hero-main .metric-label {
+  font-size: var(--fs-subheading);
+}
+.hero-main .metric-note {
+  margin-top: 0;
+}
+.hero-facts {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.hero-fact {
+  flex: 1 1 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  padding: 12px 4px;
+  border-top: 1px solid var(--line);
+}
+.hero-fact:last-child {
+  border-bottom: 1px solid var(--line);
+}
+.hero-fact .kicker {
+  color: var(--text-muted);
+}
+.fact-value {
+  font-size: var(--fs-heading);
+  font-weight: 700;
+  line-height: 1.1;
+  color: var(--heading);
+}
+.fact-label {
+  font-size: var(--fs-body);
+  line-height: 1.4;
+  color: var(--text-muted);
+}
+
+/* A quote: the speaker's words large beside an accent rule, who said it at the foot. A light
+   slide to set between dense ones. */
+.quote {
+  display: flex;
+  flex-direction: column;
+  gap: 32px;
+  padding: 8px 0 8px 40px;
+  border-left: 6px solid var(--accent);
+}
+.quote-text {
+  margin: auto 0;
+  max-width: 1000px;
+  font-size: calc(var(--fs-heading) * 0.9);
+  font-weight: 500;
+  line-height: 1.3;
+  color: var(--heading);
+}
+.quote-by {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.quote-by b {
+  font-size: var(--fs-subheading);
+  color: var(--heading);
+}
+.quote-by span {
+  font-size: var(--fs-body);
+  color: var(--text-muted);
+}
+
+/* A 2x2: four quadrant cards between two labelled axes. The quadrant that matters most may be a
+   track-emphasis card; the others stay plain. */
+.matrix {
+  display: grid;
+  grid-template-columns: 132px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: 12px 16px;
+}
+.matrix-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  min-height: 0;
+}
+.matrix-grid > .track-card {
+  justify-content: center;
+  padding: 20px 24px;
+}
+.matrix-grid > .track-card > ul {
+  flex: 0 0 auto;
+}
+.matrix-axis {
+  display: flex;
+  justify-content: space-between;
+  position: relative;
+  font-family: var(--font-mono);
+  font-size: var(--fs-label);
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+.matrix-axis.y {
+  flex-direction: column;
+  align-items: flex-end;
+  text-align: right;
+  padding: 8px 0;
+}
+.matrix-axis.x {
+  grid-column: 2;
+  padding: 0 8px;
+}
+.matrix-axis b {
+  color: var(--heading);
+}
+
+/* A timeline: milestones left to right on one line, each a dated mark and a card. The current
+   milestone is .now; every other mark stays one colour. */
+.timeline {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+.milestone {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.milestone-when {
+  font-family: var(--font-mono);
+  font-size: var(--fs-label);
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+.milestone-mark {
+  position: relative;
+  height: 2px;
+  margin: 18px -16px 26px 0;
+  background: var(--text-subtle);
+}
+.milestone-mark::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: -8px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--heading);
+  box-shadow: 0 0 0 4px var(--slide-bg);
+}
+.milestone:last-child .milestone-mark {
+  margin-right: 0;
+}
+.milestone:last-child .milestone-mark::before {
+  content: "";
+  position: absolute;
+  right: -2px;
+  top: -6px;
+  border-top: 7px solid transparent;
+  border-bottom: 7px solid transparent;
+  border-left: 12px solid var(--text-subtle);
+}
+.milestone.now .milestone-when {
+  color: var(--accent-text, var(--accent));
+}
+.milestone.now .milestone-mark::after {
+  background: var(--accent);
+}
+.milestone > .track-card {
+  flex: 1;
+  padding: 20px 22px;
+}
+.milestone > .track-card > h3 {
+  font-size: var(--fs-subheading);
+}
+
+/* A bento: one large tile that carries the point, with smaller tiles around it. Tiles are cards;
+   the large one may be track-emphasis. */
+.bento {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 4fr) minmax(0, 4fr);
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+.bento > .track-card {
+  justify-content: center;
+  padding: 22px 26px;
+}
+.bento > .bento-lead {
+  grid-row: span 2;
+  justify-content: space-between;
+  padding: 32px;
+}
+.bento > .track-card > ul {
+  flex: 0 0 auto;
+}
+.bento > .track-card > h3 {
+  font-size: var(--fs-subheading);
+}
+.bento .metric-value {
+  font-size: calc(var(--fs-display) * 1.5);
+}
+.bento .track-emphasis .metric-value,
+.bento .track-emphasis .metric-label,
+.bento .track-emphasis .kicker,
+.bento .track-emphasis p {
+  color: var(--text-inverse);
+}
+.bento .track-card > p {
+  font-size: var(--fs-body);
+  line-height: 1.4;
+  color: var(--text-muted);
+}
+
+/* From-to rows: each row reads across from how it is now to how it will be, the second column
+   carried by the primary track. A second way to show before and after. */
+.from-to {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 56px minmax(0, 1fr);
+  grid-template-rows: auto;
+  grid-auto-rows: minmax(0, 1fr);
+  gap: 10px 0;
+}
+.from-to-head {
+  font-family: var(--font-mono);
+  font-size: var(--fs-label);
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  align-self: end;
+  padding: 0 24px 2px;
+}
+.from-to-head.to {
+  grid-column: 3;
+  color: var(--accent-text, var(--accent));
+}
+.from-to > .from,
+.from-to > .to:not(.from-to-head) {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  min-width: 0;
+  padding: 12px 24px;
+  border-radius: var(--radius-card, var(--radius));
+  font-size: var(--fs-body);
+  line-height: 1.35;
+}
+.from-to > .from {
+  border: 1.5px solid var(--line);
+  color: var(--text-muted);
+}
+.from-to > .to:not(.from-to-head) {
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+  border-left: 4px solid var(--track, var(--track-1));
+  color: var(--text);
+}
+.from-to b {
+  color: var(--heading);
+}
+.from-to > .from b {
+  color: var(--text-muted);
+}
+/* The two cells of a row are a comparison, not a flow, so a plain rule sits between them, never an
+   arrow: in this pack an arrow means something moves along it. */
+.from-to-sep {
+  justify-self: center;
+  align-self: center;
+  width: 0;
+  height: 56%;
+  border-left: 2px solid var(--line);
+}
+
+/* Steps: an ordered procedure down the slide, each step a number, a name and one line, joined by
+   a rule; an optional card beside it says what the steps lead to. */
+.steps-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: 32px;
+}
+.steps {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.steps > li {
+  position: relative;
+  flex: 1 1 0;
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: var(--fs-body);
+  line-height: 1.4;
+  color: var(--text-muted);
+}
+.steps > li:last-child {
+  border-bottom: none;
+}
+.steps > li > .step-num {
+  width: 40px;
+  height: 40px;
+  font-size: var(--fs-body);
+}
+.steps > li b {
+  display: block;
+  font-size: var(--fs-subheading);
+  color: var(--heading);
+}
+.steps-layout > .track-card {
+  justify-content: center;
+  padding: 28px;
+}
+
+/* Architecture lanes: columns of parts (sources, ingest, process, serve), each under a label,
+   joined by labelled links. A link from or to a column of several parts fans in or out to each
+   of them; a group (.flow-group) holds a chain of steps in one column. Bands under the lanes run
+   the full width for what spans every column (storage, governance, operations). */
+.lanes {
+  --lane-label-h: 28px;
+  --lane-gap: 12px;
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+}
+.lane {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-width: 0;
+}
+.lane.wide {
+  flex-grow: 2.6;
+}
+.lane-label {
+  height: var(--lane-label-h);
+  font-family: var(--font-mono);
+  font-size: var(--fs-label);
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  text-align: center;
+  color: var(--text-muted);
+}
+.lane-stack {
+  --n: 1;
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--lane-gap);
+  min-height: 0;
+}
+.lane-stack:has(> :nth-child(2):last-child) {
+  --n: 2;
+}
+.lane-stack:has(> :nth-child(3):last-child) {
+  --n: 3;
+}
+.lane-stack:has(> :nth-child(4):last-child) {
+  --n: 4;
+}
+.lane-stack:has(> :nth-child(5):last-child) {
+  --n: 5;
+}
+.lane-stack > * {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 0;
+}
+.lanes .flow-node {
+  padding: 8px 12px;
+  font-size: var(--fs-small);
+  line-height: 1.3;
+}
+.lanes .flow-node b {
+  margin-bottom: 2px;
+  font-size: var(--fs-body);
+}
+.lanes .flow-node > .icon,
+.lanes .flow-node > .flow-icon {
+  width: 26px;
+  height: 26px;
+  margin-bottom: 6px;
+  font-size: 26px;
+}
+.lanes .flow-group {
+  justify-content: center;
+  padding: 22px 12px 12px;
+}
+.lanes .flow-group > .flow {
+  flex: 0 0 auto;
+  align-items: center;
+}
+.lanes .flow-group .flow-node {
+  padding: 14px 6px;
+}
+.lanes .flow-group > .lane-band {
+  margin-top: 14px;
+}
+.lanes .flow-group .flow-arrow {
+  min-width: 56px;
+  padding: 0 10px 14px 2px;
+}
+/* The link between two lanes: a labelled arrow across the gap, centred on the lanes' parts. */
+.lane-link {
+  position: relative;
+  display: flex;
+  flex: 0 0 84px;
+  align-items: center;
+  justify-content: center;
+  margin-top: var(--lane-label-h);
+  padding: 0 16px 30px;
+  color: var(--text-muted);
+  font-size: var(--fs-caption);
+  line-height: 1.2;
+  text-align: center;
+}
+.lane-link::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 10px;
+  top: calc(50% - 1px);
+  height: 2px;
+  background: var(--text-subtle);
+}
+.lane-link::before {
+  content: "";
+  position: absolute;
+  right: 0;
+  top: calc(50% - 6px);
+  border-top: 6px solid transparent;
+  border-bottom: 6px solid transparent;
+  border-left: 11px solid var(--text-subtle);
+}
+/* A link between two many-part lanes has a bus on each side, so its label gets more room. */
+.lane:has(> .lane-stack > :nth-child(2)) + .lane-link:has(+ .lane > .lane-stack > :nth-child(2)) {
+  flex-basis: 104px;
+  padding: 0 24px 30px;
+}
+/* Fan in: each part of a many-part lane sends a stub to a bus, and the link leaves the bus. */
+.lane:has(> .lane-stack > :nth-child(2)) + .lane-link::after {
+  left: 16px;
+}
+.lane:has(+ .lane-link) > .lane-stack:has(> :nth-child(2))::after {
+  content: "";
+  position: absolute;
+  right: -18px;
+  width: 2px;
+  top: calc((100% - (var(--n) - 1) * var(--lane-gap)) / (2 * var(--n)));
+  bottom: calc((100% - (var(--n) - 1) * var(--lane-gap)) / (2 * var(--n)));
+  background: var(--text-subtle);
+}
+.lane:has(+ .lane-link) > .lane-stack:has(> :nth-child(2)) > *::after {
+  content: "";
+  position: absolute;
+  right: -18px;
+  top: calc(50% - 1px);
+  width: 18px;
+  height: 2px;
+  background: var(--text-subtle);
+}
+/* Fan out: the link ends at a bus, and an arrow leaves the bus into each part. */
+.lane-link:has(+ .lane > .lane-stack > :nth-child(2))::after {
+  right: 16px;
+}
+.lane-link:has(+ .lane > .lane-stack > :nth-child(2))::before {
+  content: none;
+}
+.lane-link + .lane > .lane-stack:has(> :nth-child(2))::before {
+  content: "";
+  position: absolute;
+  left: -18px;
+  width: 2px;
+  top: calc((100% - (var(--n) - 1) * var(--lane-gap)) / (2 * var(--n)));
+  bottom: calc((100% - (var(--n) - 1) * var(--lane-gap)) / (2 * var(--n)));
+  background: var(--text-subtle);
+}
+.lane-link + .lane > .lane-stack:has(> :nth-child(2)) > *::before {
+  content: "";
+  position: absolute;
+  left: -18px;
+  top: calc(50% - 6px);
+  width: 17px;
+  height: 12px;
+  background: var(--text-subtle);
+  clip-path: polygon(0 5px, 6px 5px, 6px 0, 17px 6px, 6px 12px, 6px 7px, 0 7px);
+}
+/* A band under the lanes: a mono label, then one line on what spans every column. */
+.lane-bands {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 16px;
+}
+.lane-band {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 10px 18px;
+  border: 1.5px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  font-size: var(--fs-small);
+  line-height: 1.35;
+  color: var(--text);
+}
+.lane-band.muted {
+  border-color: transparent;
+  background: var(--surface-muted);
+}
+.lane-band .kicker {
+  flex: 0 0 auto;
+  min-width: 88px;
+  color: var(--heading);
+}

@@ -1,0 +1,231 @@
+<!DOCTYPE html><html lang="en"><head>
+<meta charset="utf-8">
+<title>Cleaner air, sooner</title>
+<link rel="stylesheet" href="theme/theme.css">
+</head>
+<body class="deck">
+<div class="slide slide-cover" id="slide-1" data-slide-index="1" data-slide-id="30d1c167">
+      <h1>Cleaner air, <span>sooner</span></h1>
+      <div class="subtitle">How a city turns 2,000 street sensors into public health alerts within minutes</div>
+      <div class="speaker-notes">A sample deck for slidewright. The city, the sensors and every number are illustrative.</div>
+    </div>
+<div class="slide slide-content" id="slide-2" data-slide-index="2" data-slide-id="5e7e909a">
+      <div class="eyebrow">Agenda</div>
+      <h2>The story in four parts</h2>
+      <div class="agenda fill">
+        <div class="agenda-item"><div class="step-num">1</div><div><div class="agenda-title">Why</div><ul class="agenda-subs"><li>The gap</li><li>The pattern</li></ul></div></div>
+        <div class="agenda-item"><div class="step-num">2</div><div><div class="agenda-title">Platform</div><ul class="agenda-subs"><li>Architecture</li><li>What made it work</li></ul></div></div>
+        <div class="agenda-item"><div class="step-num">3</div><div><div class="agenda-title">Results</div><ul class="agenda-subs"><li>In numbers</li><li>What changed</li></ul></div></div>
+        <div class="agenda-item"><div class="step-num">4</div><div><div class="agenda-title">Plan</div><ul class="agenda-subs"><li>Rollout</li><li>Next steps</li></ul></div></div>
+      </div>
+    </div>
+<div class="slide slide-section" id="slide-3" data-slide-index="3" data-slide-id="8a42e40b">
+      <h2>Why</h2>
+      <div class="accent-bar"></div>
+    </div>
+<div class="slide slide-content" id="slide-4" data-slide-index="4" data-slide-id="abeaa585">
+      <div class="eyebrow">Why · The gap</div>
+      <h2>Alerts in nine minutes</h2>
+      <div class="lead">Residents used to hear about bad air <b>six hours</b> after it started.</div>
+      <div class="hero-metric fill">
+        <div class="hero-main track-1">
+          <div class="kicker">Faster public alerts</div>
+          <div class="metric-value">97%</div>
+          <div class="metric-label">Less time from a high reading to a public alert</div>
+          <div class="metric-note">Median over 90 days, every district, against the old nightly report</div>
+        </div>
+        <div class="hero-facts">
+          <div class="hero-fact"><div class="kicker">Before</div><div class="fact-value">6 h</div><div class="fact-label">A nightly batch report</div></div>
+          <div class="hero-fact"><div class="kicker">After</div><div class="fact-value">9 min</div><div class="fact-label">Streaming, district by district</div></div>
+          <div class="hero-fact"><div class="kicker">Scope</div><div class="fact-value">2,000</div><div class="fact-label">Street sensors in five districts</div></div>
+        </div>
+      </div>
+    </div>
+<div class="slide slide-content" id="slide-5" data-slide-index="5" data-slide-id="921b617b">
+      <div class="eyebrow">Why · The pattern</div>
+      <h2>Pollution peaks at rush hour</h2>
+      <div class="lead">Fine particles cross the alert level <b>twice a day</b>, so a nightly report always arrives too late.</div>
+      <div class="chart-container fill">
+        <svg class="chart-svg" viewBox="0 0 1080 360" width="100%" height="100%" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Hourly fine-particle levels over one day, peaking above the alert level at 08:00 and 18:00">
+          <line x1="60" x2="1060" y1="316.0" y2="316.0" style="stroke:var(--line)"></line><text x="50" y="321.0" text-anchor="end" style="fill:var(--text-muted);font-size:14px">0</text><line x1="60" x2="1060" y1="217.3" y2="217.3" style="stroke:var(--line)"></line><text x="50" y="222.3" text-anchor="end" style="fill:var(--text-muted);font-size:14px">20</text><line x1="60" x2="1060" y1="118.7" y2="118.7" style="stroke:var(--line)"></line><text x="50" y="123.7" text-anchor="end" style="fill:var(--text-muted);font-size:14px">40</text><line x1="60" x2="1060" y1="20.0" y2="20.0" style="stroke:var(--line)"></line><text x="50" y="25.0" text-anchor="end" style="fill:var(--text-muted);font-size:14px">60</text><text x="60.0" y="346" text-anchor="middle" style="fill:var(--text-muted);font-size:14px">00:00</text><text x="233.9" y="346" text-anchor="middle" style="fill:var(--text-muted);font-size:14px">04:00</text><text x="407.8" y="346" text-anchor="middle" style="fill:var(--text-muted);font-size:14px">08:00</text><text x="581.7" y="346" text-anchor="middle" style="fill:var(--text-muted);font-size:14px">12:00</text><text x="755.7" y="346" text-anchor="middle" style="fill:var(--text-muted);font-size:14px">16:00</text><text x="929.6" y="346" text-anchor="middle" style="fill:var(--text-muted);font-size:14px">20:00</text>
+          <polygon points="60.0,316.0 60.0,246.9 103.5,256.8 147.0,261.7 190.4,266.7 233.9,261.7 277.4,237.1 320.9,182.8 364.3,113.7 407.8,79.2 451.3,123.6 494.8,172.9 538.3,197.6 581.7,207.5 625.2,212.4 668.7,202.5 712.2,182.8 755.7,138.4 799.1,98.9 842.6,89.1 886.1,133.5 929.6,177.9 973.0,207.5 1016.5,227.2 1060.0,242.0 1060.0,316.0" style="fill:var(--chart-1);opacity:.12"></polygon>
+          <polyline points="60.0,246.9 103.5,256.8 147.0,261.7 190.4,266.7 233.9,261.7 277.4,237.1 320.9,182.8 364.3,113.7 407.8,79.2 451.3,123.6 494.8,172.9 538.3,197.6 581.7,207.5 625.2,212.4 668.7,202.5 712.2,182.8 755.7,138.4 799.1,98.9 842.6,89.1 886.1,133.5 929.6,177.9 973.0,207.5 1016.5,227.2 1060.0,242.0" style="fill:none;stroke:var(--chart-1);stroke-width:4;stroke-linejoin:round;stroke-linecap:round"></polyline>
+          <line x1="60" x2="1060" y1="143.3" y2="143.3" style="stroke:var(--caution);stroke-width:2;stroke-dasharray:8 6"></line><text x="1056" y="135.3" text-anchor="end" style="fill:var(--heading);font-size:14px;font-weight:600">Alert level, 35 µg/m³</text><circle cx="407.8" cy="79.2" r="7" style="fill:var(--chart-1);stroke:var(--surface);stroke-width:3"></circle><text x="407.8" y="63.2" text-anchor="middle" style="fill:var(--heading);font-size:15px;font-weight:700">48 at 08:00</text><circle cx="842.6" cy="89.1" r="7" style="fill:var(--chart-1);stroke:var(--surface);stroke-width:3"></circle><text x="842.6" y="73.1" text-anchor="middle" style="fill:var(--heading);font-size:15px;font-weight:700">46 at 18:00</text>
+        </svg>
+      </div>
+    </div>
+<div class="slide slide-section" id="slide-6" data-slide-index="6" data-slide-id="b80cec7d">
+      <h2>Platform</h2>
+      <div class="accent-bar"></div>
+    </div>
+<div class="slide slide-content" id="slide-7" data-slide-index="7" data-slide-id="af7bcdfc">
+      <div class="eyebrow">Platform · Architecture</div>
+      <h2>From sensor to alert</h2>
+      <div class="lead">Readings stream in, become an <b>hourly air index</b>, and reach people three ways.</div>
+      <div class="lanes fill">
+        <div class="lane">
+          <div class="lane-label">Sources</div>
+          <div class="lane-stack">
+            <div class="flow-node"><b>Air sensors</b>every minute</div>
+            <div class="flow-node"><b>Traffic feed</b>road counts</div>
+            <div class="flow-node"><b>Weather</b>wind and rain</div>
+          </div>
+        </div>
+        <div class="lane-link">events</div>
+        <div class="lane">
+          <div class="lane-label">Ingest</div>
+          <div class="lane-stack">
+            <div class="flow-node inverse"><b>Streaming</b>sensor events</div>
+            <div class="flow-node inverse"><b>Connect</b>traffic and weather</div>
+          </div>
+        </div>
+        <div class="lane-link">rows</div>
+        <div class="lane wide">
+          <div class="lane-label">Process</div>
+          <div class="lane-stack">
+            <div class="flow-group">
+              <span class="flow-group-label">Pipeline</span>
+              <div class="flow">
+                <div class="flow-node"><b>Raw</b>as received</div>
+                <div class="flow-arrow">checked</div>
+                <div class="flow-node"><b>Clean</b>per sensor</div>
+                <div class="flow-arrow">hourly</div>
+                <div class="flow-node accent"><b>Air index</b>per district</div>
+              </div>
+              <div class="lane-band muted"><span class="kicker">Runs</span>continuously, with a one-minute trigger</div>
+            </div>
+          </div>
+        </div>
+        <div class="lane-link">index</div>
+        <div class="lane">
+          <div class="lane-label">Serve</div>
+          <div class="lane-stack">
+            <div class="flow-node"><b>Dashboard</b>city teams</div>
+            <div class="flow-node"><b>Alerts app</b>residents</div>
+            <div class="flow-node"><b>Assistant</b>questions</div>
+          </div>
+        </div>
+      </div>
+      <div class="lane-bands">
+        <div class="lane-band"><span class="kicker">Govern</span>One catalog holds every table, with access by team</div>
+        <div class="lane-band muted"><span class="kicker">Operate</span>A scheduler runs, retries and alerts on failures</div>
+      </div>
+    </div>
+<div class="slide slide-content" id="slide-8" data-slide-index="8" data-slide-id="12562c98">
+      <div class="eyebrow">Platform · What made it work</div>
+      <h2>One platform, from the street sensor to the alert people actually see</h2>
+      <div class="lead">Four choices made the nine-minute alert possible.</div>
+      <div class="bento fill">
+        <div class="track-card track-emphasis bento-lead">
+          <div class="kicker">The result</div>
+          <div class="metric-value">9 min</div>
+          <div class="metric-label">From a high reading to an alert on residents' phones</div>
+        </div>
+        <div class="track-card track-1"><h3>Stream, not batch</h3><p>Readings land within seconds, not overnight.</p></div>
+        <div class="track-card track-1"><h3>One clean index</h3><p>Every team reads the same hourly air index.</p></div>
+        <div class="track-card track-1"><h3>Alerts by district</h3><p>People hear about their own street only.</p></div>
+        <div class="track-card track-3"><h3>Governed tables</h3><p>The catalog tracks who can see each table.</p></div>
+      </div>
+    </div>
+<div class="slide slide-section" id="slide-9" data-slide-index="9" data-slide-id="fb7e7fe5">
+      <h2>Results</h2>
+      <div class="accent-bar"></div>
+    </div>
+<div class="slide slide-content" data-variant="d82dbbfb" id="slide-10" data-slide-index="10" data-slide-id="d82dbbfb">
+      <div class="eyebrow">Results · In numbers</div>
+      <h2>Results after 90 days</h2>
+      <div class="lead">Faster alerts, fewer false ones, and a <b>lower bill</b>.</div>
+      <div class="metric-strip fill">
+        <div class="metric track-1"><div class="kicker">Speed</div><div class="metric-value">9 min</div><div class="metric-label">Median time to a public alert</div><div class="metric-note">Down from six hours</div></div>
+        <div class="metric track-1"><div class="kicker">Accuracy</div><div class="metric-value">-62%</div><div class="metric-label">False alerts sent to residents</div><div class="metric-note">Cleaned readings, 90 days</div></div>
+        <div class="metric track-1"><div class="kicker">Cost</div><div class="metric-value">-35%</div><div class="metric-label">Monthly data platform spend</div><div class="metric-note">Against the old warehouse and jobs</div></div>
+      </div>
+    </div>
+<div class="slide slide-content" data-variant="d82dbbfb" id="slide-11" data-slide-index="11" data-slide-id="f4c3eceb">
+      <div class="eyebrow">Results · In numbers</div>
+      <h2>Results by district</h2>
+      <div class="lead">Every district now hears about bad air in <b>under 12 minutes</b>.</div>
+      <div class="chart-container fill">
+        <svg class="chart-svg" viewBox="0 0 1080 360" width="100%" height="100%" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Minutes from a sensor reading to a public alert, by district, before and after">
+          <rect x="60" y="6" width="14" height="14" rx="3" style="fill:var(--track-2)"></rect><text x="80" y="18" style="fill:var(--text);font-size:14px">Before (minutes)</text><rect x="230" y="6" width="14" height="14" rx="3" style="fill:var(--track-1)"></rect><text x="250" y="18" style="fill:var(--text);font-size:14px">After (minutes)</text><line x1="60" x2="1060" y1="316" y2="316" style="stroke:var(--line)"></line><rect x="96.0" y="89.3" width="60.0" height="226.7" rx="4" style="fill:var(--track-2)"></rect><text x="126.0" y="81.3" text-anchor="middle" style="fill:var(--heading);font-size:14px;font-weight:600">340</text><rect x="164.0" y="310.7" width="60.0" height="5.3" rx="4" style="fill:var(--track-1)"></rect><text x="194.0" y="302.7" text-anchor="middle" style="fill:var(--heading);font-size:14px;font-weight:600">8</text><text x="160.0" y="346" text-anchor="middle" style="fill:var(--text-muted);font-size:15px">North</text><rect x="296.0" y="49.3" width="60.0" height="266.7" rx="4" style="fill:var(--track-2)"></rect><text x="326.0" y="41.3" text-anchor="middle" style="fill:var(--heading);font-size:14px;font-weight:600">400</text><rect x="364.0" y="311.3" width="60.0" height="4.7" rx="4" style="fill:var(--track-1)"></rect><text x="394.0" y="303.3" text-anchor="middle" style="fill:var(--heading);font-size:14px;font-weight:600">7</text><text x="360.0" y="346" text-anchor="middle" style="fill:var(--text-muted);font-size:15px">Centre</text><rect x="496.0" y="62.7" width="60.0" height="253.3" rx="4" style="fill:var(--track-2)"></rect><text x="526.0" y="54.7" text-anchor="middle" style="fill:var(--heading);font-size:14px;font-weight:600">380</text><rect x="564.0" y="308.7" width="60.0" height="7.3" rx="4" style="fill:var(--track-1)"></rect><text x="594.0" y="300.7" text-anchor="middle" style="fill:var(--heading);font-size:14px;font-weight:600">11</text><text x="560.0" y="346" text-anchor="middle" style="fill:var(--text-muted);font-size:15px">Harbour</text><rect x="696.0" y="109.3" width="60.0" height="206.7" rx="4" style="fill:var(--track-2)"></rect><text x="726.0" y="101.3" text-anchor="middle" style="fill:var(--heading);font-size:14px;font-weight:600">310</text><rect x="764.0" y="310.0" width="60.0" height="6.0" rx="4" style="fill:var(--track-1)"></rect><text x="794.0" y="302.0" text-anchor="middle" style="fill:var(--heading);font-size:14px;font-weight:600">9</text><text x="760.0" y="346" text-anchor="middle" style="fill:var(--text-muted);font-size:15px">East</text><rect x="896.0" y="76.0" width="60.0" height="240.0" rx="4" style="fill:var(--track-2)"></rect><text x="926.0" y="68.0" text-anchor="middle" style="fill:var(--heading);font-size:14px;font-weight:600">360</text><rect x="964.0" y="309.3" width="60.0" height="6.7" rx="4" style="fill:var(--track-1)"></rect><text x="994.0" y="301.3" text-anchor="middle" style="fill:var(--heading);font-size:14px;font-weight:600">10</text><text x="960.0" y="346" text-anchor="middle" style="fill:var(--text-muted);font-size:15px">West</text>
+        </svg>
+      </div>
+    </div>
+<div class="slide slide-content" data-variant="d82dbbfb" id="slide-12" data-slide-index="12" data-slide-id="e6ef1e97">
+      <div class="eyebrow">Results · In numbers</div>
+      <h2>Results, district by district</h2>
+      <div class="lead">The same gain in every district, from the busiest to the quietest.</div>
+      <div class="table-fill fill">
+        <table class="data">
+          <thead><tr><th>District</th><th class="num">Sensors</th><th class="num">Alert before (min)</th><th class="num">Alert after (min)</th></tr></thead>
+          <tbody>
+            <tr><td>North</td><td class="num">380</td><td class="num">340</td><td class="num">8</td></tr>
+            <tr><td>Centre</td><td class="num">520</td><td class="num">400</td><td class="num">7</td></tr>
+            <tr><td>Harbour</td><td class="num">410</td><td class="num">380</td><td class="num">11</td></tr>
+            <tr><td>East</td><td class="num">330</td><td class="num">310</td><td class="num">9</td></tr>
+            <tr><td>West</td><td class="num">360</td><td class="num">360</td><td class="num">10</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+<div class="slide slide-content" id="slide-13" data-slide-index="13" data-slide-id="2137b946">
+      <div class="eyebrow">Results · What changed</div>
+      <h2>What changed, row by row</h2>
+      <div class="lead">The biggest change: <b>people hear first</b>, not last.</div>
+      <div class="from-to fill">
+        <div class="from-to-head">Before</div>
+        <div class="from-to-head to">Now</div>
+        <div class="from"><b>Readings</b>Collected in one nightly file</div><div class="from-to-sep"></div><div class="to">Streamed every minute</div>
+        <div class="from"><b>Air index</b>Rebuilt by hand each morning</div><div class="from-to-sep"></div><div class="to">Updated every hour, per district</div>
+        <div class="from"><b>Alerts</b>An email the next day</div><div class="from-to-sep"></div><div class="to">A phone alert within minutes</div>
+        <div class="from"><b>Questions</b>A ticket to the data team</div><div class="from-to-sep"></div><div class="to">Asked in plain words in a chat assistant</div>
+      </div>
+    </div>
+<div class="slide slide-section" id="slide-14" data-slide-index="14" data-slide-id="457fef7c">
+      <h2>Plan</h2>
+      <div class="accent-bar"></div>
+    </div>
+<div class="slide slide-content" id="slide-15" data-slide-index="15" data-slide-id="da6980aa">
+      <div class="eyebrow">Plan · Rollout</div>
+      <h2>Rollout, quarter by quarter</h2>
+      <div class="lead">Two districts are live today; the whole city follows <b>by year end</b>.</div>
+      <div class="timeline fill">
+        <div class="milestone"><div class="milestone-when">Q1</div><div class="milestone-mark"></div><div class="track-card track-1"><h3>Pilot</h3><ul><li><b>Live:</b> North and Centre</li><li><b>Measure:</b> time to alert</li><li><b>Learn:</b> which alerts help</li></ul></div></div>
+        <div class="milestone now"><div class="milestone-when">Q2</div><div class="milestone-mark"></div><div class="track-card track-1"><h3>Harbour and East</h3><ul><li><b>Live:</b> 740 more sensors</li><li><b>Measure:</b> false alerts</li><li><b>Add:</b> traffic advice</li></ul></div></div>
+        <div class="milestone"><div class="milestone-when">Q3</div><div class="milestone-mark"></div><div class="track-card track-1"><h3>Whole city</h3><ul><li><b>Live:</b> West district</li><li><b>Add:</b> school alerts</li><li><b>Reach:</b> every resident</li></ul></div></div>
+        <div class="milestone"><div class="milestone-when">Q4</div><div class="milestone-mark"></div><div class="track-card track-1"><h3>Open data</h3><ul><li><b>Share:</b> the hourly index</li><li><b>With:</b> neighbouring cities</li><li><b>Format:</b> open tables</li></ul></div></div>
+      </div>
+    </div>
+<div class="slide slide-content" id="slide-16" data-slide-index="16" data-slide-id="5a252f38">
+      <div class="eyebrow">Plan · Next steps</div>
+      <h2>In their words</h2>
+      <div class="quote fill">
+        <blockquote class="quote-text">“We used to explain yesterday's air. Now we warn people while they can still choose a different route to school.”</blockquote>
+        <div class="quote-by"><b>Air quality lead</b><span>City environment office</span></div>
+      </div>
+    </div>
+<div class="slide slide-content" id="slide-17" data-slide-index="17" data-slide-id="a9aa1dd4">
+      <div class="eyebrow">Plan · Next steps</div>
+      <h2>Three things to take away</h2>
+      <div class="lead">Same sensors, same team: the <b>platform</b> made alerts fast.</div>
+      <div class="two-col fill">
+        <ul class="col bullet-list spread">
+          <li><b>Stream:</b> readings arrive in seconds, not overnight</li>
+          <li><b>One index:</b> every team reads the same clean numbers</li>
+          <li><b>Local alerts:</b> people trust an alert about their own street</li>
+        </ul>
+        <div class="col card">
+          <h3>Next steps</h3>
+          <ul class="bullet-list">
+            <li><b>This quarter:</b> Harbour and East go live</li>
+            <li><b>Next quarter:</b> school alerts, designed with parents</li>
+            <li><b>Year end:</b> the hourly index opens to other cities</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+
+
+
+
+</body></html>

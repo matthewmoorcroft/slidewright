@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Flow</title>
+    <link rel="stylesheet" href="../../colors_and_type.css" />
+    <link rel="stylesheet" href="../../slides.css" />
+  </head>
+  <body>
+    <div class="slide slide-content">
+      <div class="eyebrow">Section · Subsection</div>
+      <h2>How the pipeline runs</h2>
+      <div class="lead">The point the diagram makes, in one line: <b>what moves</b>, and where it lands.</div>
+      <div class="flow fill" style="margin-bottom: 24px">
+        <div class="flow-node">
+          <svg class="icon" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+            <rect x="1.5" y="1.5" width="13" height="13" rx="3" stroke="currentColor" stroke-width="1.5" />
+            <path d="M5 8h6M8 5v6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg
+          ><b>Ingest</b>Where the data comes in
+        </div>
+        <div class="flow-arrow">events</div>
+        <div class="flow-group">
+          <span class="flow-group-label">Platform</span>
+          <div class="flow">
+            <div class="flow-node accent">
+              <svg class="icon" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                <rect x="1.5" y="1.5" width="13" height="13" rx="3" stroke="currentColor" stroke-width="1.5" />
+                <path d="M5 8h6M8 5v6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg
+              ><b>Process</b>What changes it
+            </div>
+            <div class="flow-arrow">tables</div>
+            <div class="flow-node">
+              <svg class="icon" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                <rect x="1.5" y="1.5" width="13" height="13" rx="3" stroke="currentColor" stroke-width="1.5" />
+                <path d="M5 8h6M8 5v6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg
+              ><b>Govern</b>Who may use it
+            </div>
+          </div>
+        </div>
+        <div class="flow-arrow">results</div>
+        <div class="flow-node"><b>Consumer</b>Who uses it</div>
+      </div>
+    </div>
+  </body>
+</html>

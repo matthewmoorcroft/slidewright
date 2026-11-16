@@ -1,0 +1,35 @@
+name: Guard generated files
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: guard-generated-files-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Generated files must not be hand-edited
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Check PR does not modify CHANGELOG.md
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -eu
+          if git diff --name-only "${BASE_SHA}...${HEAD_SHA}" | grep -qxF -- CHANGELOG.md; then
+            echo "::error::This PR modifies CHANGELOG.md, which is the upstream lavish-axi release history. Do not hand-edit it."
+            exit 1
+          fi
+          echo "CHANGELOG.md not modified. OK."

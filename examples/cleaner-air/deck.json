@@ -1,0 +1,69 @@
+{
+  "title": "Cleaner air, sooner",
+  "design": {
+    "pack": "neutral"
+  },
+  "materials": [],
+  "structure": {
+    "sections": [
+      {
+        "title": "Why",
+        "start": "8a42e40b",
+        "subsections": [
+          {
+            "title": "The gap",
+            "start": "abeaa585"
+          },
+          {
+            "title": "The pattern",
+            "start": "921b617b"
+          }
+        ]
+      },
+      {
+        "title": "Platform",
+        "start": "b80cec7d",
+        "subsections": [
+          {
+            "title": "Architecture",
+            "start": "af7bcdfc"
+          },
+          {
+            "title": "What made it work",
+            "start": "12562c98"
+          }
+        ]
+      },
+      {
+        "title": "Results",
+        "start": "fb7e7fe5",
+        "subsections": [
+          {
+            "title": "In numbers",
+            "start": "d82dbbfb"
+          },
+          {
+            "title": "What changed",
+            "start": "2137b946"
+          }
+        ]
+      },
+      {
+        "title": "Plan",
+        "start": "457fef7c",
+        "subsections": [
+          {
+            "title": "Rollout",
+            "start": "da6980aa"
+          },
+          {
+            "title": "Next steps",
+            "start": "5a252f38"
+          }
+        ]
+      }
+    ],
+    "agenda": "subsections",
+    "dividers": true
+  }
+}
