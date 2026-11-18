@@ -24,8 +24,9 @@ export function chartDefaults(animations) {
  * The first key or click in the audience view goes fullscreen, and a hint says so, because a
  * presentation opened in a browser tab still shows the address bar and tabs until then.
  * `leave` is set only when the app serves the deck: Esc in the audience view then closes the
- * presentation (and its presenter window) and goes back to where it was opened from. The offline
- * file has no `leave`.
+ * presentation (and its presenter window) and goes back to where it was opened from: a window
+ * opened for it closes, and the tab it replaced steps back to the page it left. The offline file
+ * has no `leave`.
  * `alive` is set only when the app serves the deck: the audience and presenter views fetch it every
  * `aliveEveryMs` so the server knows a presentation is open and does not shut down mid-talk.
  * The toolbars carry no motion, play or export controls: how a deck and its slides move is set on
@@ -610,7 +611,7 @@ export function presentRuntime(config, motion) {
       button("⛶", "Fullscreen (F)", toggleFullscreen),
       button("Presenter view", "Open the presenter view in a second window (P)", openPresenter),
     );
-    if (config.leave) bar.append(button(config.leave.label || "Close", "Stop presenting (Esc)", leave));
+    if (config.leave) bar.append(button(config.leave.label || "Exit", "Stop presenting and go back (Esc)", leave));
     document.body.appendChild(bar);
     if (!document.fullscreenElement) {
       toast("Press F for fullscreen · P presenter view" + (config.leave ? " · Esc to stop presenting" : ""), "dp-hint");

@@ -43,7 +43,7 @@ gcloud auth application-default login --scopes=openid,https://www.googleapis.com
 
 1. In Claude Code or Codex, ask: _"Use slidewright to make a six-slide deck about &lt;topic&gt; and open it for review."_
 2. The deck opens in your browser. Click any text or element, write a comment and press **Send to Agent**. The agent applies the round and the page reloads with the change.
-3. **Present** in the top bar plays the deck full screen (P opens the presenter view). Its toolbar only presents: motion is set on the Edit page and exports on the Export page, and **Close** (or Esc) ends the presentation and leaves you on Edit. **Export** makes a PDF or PowerPoint file, or a Google Slides copy.
+3. **Present** in the top bar plays the deck in the same tab, at the slide you were on; the first key or click goes full screen (P opens the presenter view). Hover **Present** (or tab to it) for **Present on another screen**, which opens the presentation in a new window on your other display, or a window you can drag if the browser cannot place one. Its toolbar only presents: motion is set on the Edit page and exports on the Export page, and **Exit** (or Esc) ends the presentation and takes you back to where you were. `deck present-window app` brings back the old behaviour of a separate app window with no address bar. **Export** makes a PDF or PowerPoint file, or a Google Slides copy.
 
 Without an agent, run `slidewright` to open the library and use **New deck**. For a finished example, open [`examples/cleaner-air`](examples/cleaner-air/README.md), a 17-slide deck with charts, an architecture diagram and the pack's main layouts.
 
@@ -69,7 +69,7 @@ This opens the deck library in your browser.
 
 1. **Create or open a deck.** New deck can start with starter slides, queue a first draft from a prompt, or import content from PowerPoint or a Google Slides link.
 2. **Edit and review.** The Edit page lets you change text, move or duplicate slides, skip slides, turn a slide's motion off or on and preview it, and send comments to the agent. The agent listens with `slidewright deck poll <deck>` and saves each review round before applying it.
-3. **Present.** The Present page runs the current deck in a dedicated presentation window or browser tab, with presenter notes and skipped slides handled automatically.
+3. **Present.** The Present page runs the current deck in the same tab (or, from the hover choice, a window on another screen), with presenter notes and skipped slides handled automatically.
 4. **Export.** The Export page creates PDF and PowerPoint files in the deck's `exports/` folder. Google Slides export creates a new private file in your Drive using your own Google login.
 
 The library also provides deck history, trash, design packs, and quick links to Edit, Present, and Export.

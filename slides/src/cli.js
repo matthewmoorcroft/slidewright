@@ -269,10 +269,12 @@ Present:
                                    after editing deck.html; deck.html is never changed.
                                    Slides marked data-skip are stepped over. In the app, the
                                    nav's Present page presents deck.html directly (no rebuild)
-  present-window [app|tab]         Show or set how the app presents: app (default) opens its own
-                                   window with no address bar or tabs (Chrome, Chromium or Edge,
-                                   in a browser profile of its own); tab opens a browser tab. The
-                                   first key or click goes fullscreen. $${PRESENT_WINDOW_ENV} wins
+  present-window [tab|app]         Show or set how the app presents: tab (default) presents in the
+                                   same tab, Esc comes back, and hovering Present offers "Present
+                                   on another screen"; app opens a window with no address bar or
+                                   tabs (Chrome, Chromium or Edge, in a browser profile of its
+                                   own). The first key or click goes fullscreen.
+                                   $${PRESENT_WINDOW_ENV} wins over the saved setting
 
 Export and import (the app's Export menu on Edit and each library card does the same):
   export <deck> --pdf [--out file.pdf]

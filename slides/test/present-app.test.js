@@ -128,14 +128,14 @@ test("the nav's /deck/<id>/present redirects to the presentation, and a library 
     assert.equal(redirect.status, 302);
     assert.equal(redirect.headers.get("location"), `/present/${id}/?x=1`);
 
-    // No session is open, but the deck is in the library, so it presents, and Close (or Esc) goes to Edit.
+    // No session is open, but the deck is in the library, so it presents, and Exit (or Esc) goes to Edit.
     addDeck(deckDir, stateDir);
     const response = await fetch(`${base}/present/${id}/`);
     assert.equal(response.status, 200);
     const runtime = cheerio
       .load(await response.text())("script[data-deck-present]")
       .text();
-    assert.ok(runtime.includes(`"leave":{"url":"/deck/${id}/edit","label":"Close"}`), runtime.slice(-300));
+    assert.ok(runtime.includes(`"leave":{"url":"/deck/${id}/edit","label":"Exit"}`), runtime.slice(-300));
   });
 });
 
@@ -157,7 +157,7 @@ test("/present/<deck-id>/ serves deck.html through the presentation layer, sandb
     assert.equal($('script[src^="/sdk.js"]').length, 0);
     assert.equal($("script[data-deck-present]").length, 1);
     const runtime = $("script[data-deck-present]").text();
-    assert.ok(runtime.includes(`"leave":{"url":"/session/${key}","label":"Close"}`), runtime.slice(-300));
+    assert.ok(runtime.includes(`"leave":{"url":"/session/${key}","label":"Exit"}`), runtime.slice(-300));
     assert.equal($("img").attr("src"), "assets/dot.png", "local assets are served, not inlined");
 
     const image = await fetch(`${base}${presentUrlFor(deckDir)}assets/dot.png`);

@@ -1,12 +1,14 @@
-// Presenting in a window of its own. A browser tab shows the address bar and tabs above the
-// slides, and a page cannot hide them, so the server opens the presentation as a Chromium app
-// window (`--app=<url>`): the slides and a title bar, nothing else. The window runs in a browser
-// profile of its own under the state folder, so it never touches the user's everyday profile, and
-// the presenter view it opens with P is an app window too.
+// How Present opens. By default a plain click presents in the same tab, and the presentation goes
+// fullscreen on its first key or click; Esc or the toolbar's Exit steps back to the page it came
+// from. The shared top bar's Present item also offers "Present on another screen", a window the
+// browser places on another display, which the page does itself (present-window-client.js).
 //
-// Where there is no Chromium browser, or the user chose `tab` (`deck present-window tab`, or
-// SLIDEWRIGHT_PRESENT_WINDOW), the caller opens a normal tab instead and the presentation goes
-// fullscreen on its first key or click.
+// A user who wants a browser without the address bar and tabs can choose `app` (`deck
+// present-window app`, or SLIDEWRIGHT_PRESENT_WINDOW). The server then opens the presentation as a
+// Chromium app window (`--app=<url>`): the slides and a title bar, nothing else. That window runs
+// in a browser profile of its own under the state folder, so it never touches the user's everyday
+// profile, and the presenter view it opens with P is an app window too. Where there is no Chromium
+// browser the caller opens the same tab instead.
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -33,7 +35,8 @@ function readSettings(stateDir) {
 }
 
 /**
- * `app` or `tab`: the variable when it names a mode, else the saved setting, else `app`.
+ * `tab` (present in the same tab) or `app`: the variable when it names a mode, else the saved
+ * setting, else `tab`.
  * @param {string} stateDir
  * @param {NodeJS.ProcessEnv} [env]
  * @returns {{ mode: "app" | "tab", source: "env" | "setting" | "default" }}
@@ -45,7 +48,7 @@ export function presentWindowMode(stateDir, env = process.env) {
   if (fromEnv === "app" || fromEnv === "tab") return { mode: fromEnv, source: "env" };
   const saved = readSettings(stateDir).presentWindow;
   if (saved === "app" || saved === "tab") return { mode: saved, source: "setting" };
-  return { mode: "app", source: "default" };
+  return { mode: "tab", source: "default" };
 }
 
 /** @param {string} stateDir @param {"app" | "tab"} mode */
@@ -112,7 +115,7 @@ export function appWindowArgs(url, profileDir) {
  */
 export async function openPresentWindow({ url, stateDir, env = process.env, spawnImpl = spawn, findBrowser }) {
   const { mode } = presentWindowMode(stateDir, env);
-  if (mode === "tab") return { window: "tab", reason: "the present-window setting is tab" };
+  if (mode === "tab") return { window: "tab", reason: "Present opens in the same tab" };
   const browser = findBrowser ? findBrowser() : findAppBrowser({ env });
   if (!browser) return { window: "tab", reason: "no Chrome, Chromium or Edge to open an app window with" };
   const profileDir = path.join(stateDir, PRESENT_PROFILE_DIR);
@@ -133,7 +136,7 @@ export async function openPresentWindow({ url, stateDir, env = process.env, spaw
 }
 
 /**
- * `deck present-window [app|tab]`: show or save how the app presents a deck.
+ * `deck present-window [tab|app]`: show or save how the app presents a deck.
  * @param {string[]} args
  * @param {{ stateDir?: string, env?: NodeJS.ProcessEnv }} [deps]
  */
@@ -155,12 +158,14 @@ export function runPresentWindow(args, { stateDir = defaultStateDir(), env = pro
     help.push(`${PRESENT_WINDOW_ENV}=${mode} is set and wins over the saved setting until it is unset`);
   }
   if (mode === "app" && !browser) {
-    help.push(`No Chrome, Chromium or Edge was found, so Present opens a tab; set ${PRESENT_BROWSER_ENV} to one`);
+    help.push(
+      `No Chrome, Chromium or Edge was found, so Present opens in the same tab; set ${PRESENT_BROWSER_ENV} to one`,
+    );
   }
   help.push(
     mode === "app"
       ? "Present opens the deck in its own window with no address bar or tabs; F or the first key goes fullscreen"
-      : "Present opens the deck in a browser tab; F or the first key goes fullscreen",
+      : "Present opens the deck in the same tab, and Esc comes back; hover Present for 'Present on another screen'",
   );
   return {
     present_window: mode,

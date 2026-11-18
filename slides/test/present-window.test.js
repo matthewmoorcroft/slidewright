@@ -51,14 +51,14 @@ async function waitFor(check, timeoutMs = 3000) {
   return check();
 }
 
-test("presentWindowMode: the variable, then the saved setting, then app", async () => {
+test("presentWindowMode: the variable, then the saved setting, then the same tab", async () => {
   const dir = await tempDir();
   try {
-    assert.deepEqual(presentWindowMode(dir, {}), { mode: "app", source: "default" });
-    savePresentWindowMode(dir, "tab");
-    assert.deepEqual(presentWindowMode(dir, {}), { mode: "tab", source: "setting" });
-    assert.deepEqual(presentWindowMode(dir, { [PRESENT_WINDOW_ENV]: "APP" }), { mode: "app", source: "env" });
-    assert.deepEqual(presentWindowMode(dir, { [PRESENT_WINDOW_ENV]: "nonsense" }), { mode: "tab", source: "setting" });
+    assert.deepEqual(presentWindowMode(dir, {}), { mode: "tab", source: "default" });
+    savePresentWindowMode(dir, "app");
+    assert.deepEqual(presentWindowMode(dir, {}), { mode: "app", source: "setting" });
+    assert.deepEqual(presentWindowMode(dir, { [PRESENT_WINDOW_ENV]: "TAB" }), { mode: "tab", source: "env" });
+    assert.deepEqual(presentWindowMode(dir, { [PRESENT_WINDOW_ENV]: "nonsense" }), { mode: "app", source: "setting" });
     // Saving keeps any other setting in the file.
     writeFileSync(path.join(dir, "settings.json"), JSON.stringify({ other: 1, presentWindow: "tab" }));
     savePresentWindowMode(dir, "app");
@@ -76,9 +76,14 @@ test("runPresentWindow shows and saves the mode, and refuses an unknown one", as
   try {
     const env = { [PRESENT_BROWSER_ENV]: "/no/such/browser" };
     const shown = runPresentWindow([], { stateDir: dir, env });
-    assert.equal(shown.present_window, "app");
-    assert.equal(shown.browser, "none");
-    assert.match(shown.help.join("\n"), /opens a tab/);
+    assert.equal(shown.present_window, "tab", "Present opens in the same tab unless the user chose app");
+    assert.equal(shown.source, "default");
+    assert.match(shown.help.join("\n"), /same tab/);
+    assert.match(shown.help.join("\n"), /Present on another screen/);
+    const app = runPresentWindow(["app"], { stateDir: dir, env });
+    assert.equal(app.present_window, "app");
+    assert.equal(app.browser, "none");
+    assert.match(app.help.join("\n"), /opens in the same tab/);
     assert.equal(runPresentWindow(["tab"], { stateDir: dir, env }).present_window, "tab");
     assert.equal(presentWindowMode(dir, {}).mode, "tab");
     assert.throws(() => runPresentWindow(["window"], { stateDir: dir, env }), /Unknown present-window mode/);
@@ -116,6 +121,15 @@ test("openPresentWindow starts an app window in its own profile, or says to open
     assert.equal(args[0], "--app=http://127.0.0.1:1/present/x/#3");
     assert.equal(args[1], `--user-data-dir=${path.join(dir, PRESENT_PROFILE_DIR)}`);
 
+    // The same tab is the default: no browser is started unless the user chose an app window.
+    const byDefault = await openPresentWindow({
+      url: "http://x/",
+      stateDir: dir,
+      env: {},
+      findBrowser: () => "/bin/sh",
+    });
+    assert.deepEqual(byDefault, { window: "tab", reason: "Present opens in the same tab" });
+    savePresentWindowMode(dir, "app");
     const none = await openPresentWindow({ url: "http://x/", stateDir: dir, env: {}, findBrowser: () => null });
     assert.equal(none.window, "tab");
     const broken = await openPresentWindow({
@@ -128,7 +142,7 @@ test("openPresentWindow starts an app window in its own profile, or says to open
     assert.match(broken.window === "tab" ? broken.reason : "", /could not start/);
     savePresentWindowMode(dir, "tab");
     const tab = await openPresentWindow({ url: "http://x/", stateDir: dir, env: {}, findBrowser: () => "/bin/sh" });
-    assert.deepEqual(tab, { window: "tab", reason: "the present-window setting is tab" });
+    assert.deepEqual(tab, { window: "tab", reason: "Present opens in the same tab" });
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -159,7 +173,7 @@ async function withServer(options, run) {
   }
 }
 
-test("POST /api/present/<id>/window opens the presentation in an app window at its start slide", async () => {
+test("POST /api/present/<id>/window answers tab by default, and opens an app window at its start slide when chosen", async () => {
   await withServer({ idleTimeoutMs: null }, async ({ base, deckDir, stateDir, browser }) => {
     const id = deckIdFor(deckDir);
     const post = (headers, body = { slide: 3 }) =>
@@ -173,6 +187,14 @@ test("POST /api/present/<id>/window opens the presentation in an app window at i
     assert.equal((await post({})).status, 403);
     assert.equal(existsSync(browser.record), false);
 
+    // By default Present stays in the tab: the server starts nothing and says so.
+    const byDefault = await post({ origin: base });
+    assert.equal(byDefault.status, 200);
+    assert.equal((await byDefault.json()).window, "tab");
+    assert.equal(existsSync(browser.record), false, "the same tab is the default, so no browser is started");
+
+    // An app window is a choice the user made.
+    savePresentWindowMode(stateDir, "app");
     const opened = await post({ origin: base });
     assert.equal(opened.status, 200);
     assert.deepEqual(await opened.json(), { window: "app", browser: browser.file });
@@ -220,4 +242,18 @@ test("every page with the shared bar carries the Present-window handler once", (
   const html = appBarStartHtml({ active: "library" });
   assert.equal(html.match(/<script data-present-window>/g)?.length, 1);
   assert.match(html, /\/api\/present\//);
+});
+
+test("the shared bar's Present handler presents in the same tab and offers another screen", () => {
+  const html = appBarStartHtml({ active: "library" });
+  // A plain click follows the link in this tab unless the server opened an app window.
+  assert.match(html, /location\.assign\(url\.href\)/);
+  // The second choice shows on hover and keyboard focus, and places a window on another display.
+  assert.match(html, /Present on another screen/);
+  assert.match(html, /"pointerover"/);
+  assert.match(html, /"focusin"/);
+  assert.match(html, /getScreenDetails/);
+  assert.match(html, /window\.open\("about:blank"/);
+  // It asks the server for nothing: the only request is the plain click's existing one.
+  assert.equal(html.match(/window\s*\.fetch\(/g)?.length, 1);
 });

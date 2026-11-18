@@ -266,10 +266,16 @@ let terminalSubmission =
     : null;
 /** @type {ReturnType<typeof setTimeout> | undefined} */
 let sendAcknowledgementTimer;
-let lastScroll = { x: 0, y: 0 };
 // slidewright: the nav's Present item (only on a deck's review) opens the presentation at the
-// slide in view.
+// slide in view, in this same tab. Leaving it steps back here, and the page loads afresh, so a
+// deck's review keeps its scroll position for the tab and replays it once the artifact is up.
 const PRESENT_URL = String(sessionData.presentUrl || "");
+const scrollStorageKey = "slidewright:review-scroll:" + key;
+let lastScroll = { x: 0, y: 0 };
+if (PRESENT_URL) {
+  const saved = loadJsonState(scrollStorageKey, null);
+  if (saved && Number.isFinite(saved.x) && Number.isFinite(saved.y)) lastScroll = { x: saved.x, y: saved.y };
+}
 const presentLinks = PRESENT_URL ? [...document.querySelectorAll('a[data-app-nav="present"]')] : [];
 function updatePresentLink(slide) {
   if (!PRESENT_URL) return;
@@ -3957,6 +3963,7 @@ window.addEventListener("message", (event) => {
   }
   if (msg.type === "lavish:scroll") {
     lastScroll = { x: Number(msg.x) || 0, y: Number(msg.y) || 0 };
+    if (PRESENT_URL) saveJsonState(scrollStorageKey, lastScroll);
     updatePresentLink(msg.slide);
   }
   if (msg.type === "lavish:reviewState") {
