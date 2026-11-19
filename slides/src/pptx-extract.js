@@ -29,6 +29,18 @@ export function extractSlide(slideNumber) {
   const SKIP_TAGS = new Set(["SCRIPT", "STYLE", "TEMPLATE", "NOSCRIPT", "LINK", "META", "TITLE"]);
   const WHOLE_TAGS = new Set(["SVG", "CANVAS", "VIDEO", "IFRAME", "OBJECT", "EMBED", "MATH", "AUDIO"]);
   const items = [];
+  // The element each item comes from, for its build (`buildOf`).
+  const owners = [];
+  let owner = slide;
+  const emit = (item) => {
+    items.push(item);
+    owners.push(owner);
+  };
+  // Builds a slide's parts cannot carry natively: a step inside a line of text, or inside a part
+  // photographed whole (an SVG diagram's step groups, say).
+  let stepsInText = false;
+  let stepsInPicture = "";
+  const STEP_MARK = "[data-step], [data-step-out]";
   let shots = 0;
   let editableChars = 0;
 
@@ -91,7 +103,7 @@ export function extractSlide(slideNumber) {
   function shotToken(el, mode, reason, rect) {
     const token = `s${slideNumber}-${++shots}`;
     el.setAttribute("data-sw-shot", token);
-    items.push({ type: "raster", token, mode, reason, ...rect });
+    emit({ type: "raster", token, mode, reason, ...rect });
   }
 
   function hasTransformBeyondTranslate(cs) {
@@ -178,7 +190,7 @@ export function extractSlide(slideNumber) {
       sides.every((s) => s.width === sides[0].width && s.color === sides[0].color && s.style === sides[0].style);
     const radius = Math.min(radii[0], rect.w / 2, rect.h / 2);
     if (fill || same) {
-      items.push({
+      emit({
         type: "shape",
         ...rect,
         radius,
@@ -199,7 +211,7 @@ export function extractSlide(slideNumber) {
       right && { x: rect.x + rect.w - right.width, y: rect.y, w: right.width, h: rect.h, s: right },
     ].filter(Boolean);
     for (const bar of bars) {
-      items.push({
+      emit({
         type: "shape",
         x: bar.x,
         y: bar.y,
@@ -309,6 +321,7 @@ export function extractSlide(slideNumber) {
             consumed.add(child);
           } else if (isFlowInline(child, ccs)) {
             consumed.add(child);
+            if (child.matches(STEP_MARK) || child.querySelector(STEP_MARK)) stepsInText = true;
             if (ccs.visibility !== "hidden") {
               // A margin beside an inline element is a gap in the line, which a run can only say
               // as a space; a sliver of margin is spacing, not a gap.
@@ -442,7 +455,7 @@ export function extractSlide(slideNumber) {
           : cs.textAlign
         : "left";
       editableChars += runs.reduce((n, run) => n + (run.text ? run.text.length : 0), 0);
-      items.push({ type: "text", ...rect, align, lineHeight, bullet, runs });
+      emit({ type: "text", ...rect, align, lineHeight, bullet, runs });
     });
   }
 
@@ -477,12 +490,14 @@ export function extractSlide(slideNumber) {
     if (opacity <= 0.01) return;
     const visible = cs.visibility !== "hidden" && cs.visibility !== "collapse";
     const rect = relRect(el.getBoundingClientRect());
+    owner = el;
     if (el !== slide && !consumed.has(el)) {
       const reason = wholeReason(el, cs);
       const image = !reason ? simpleImage(el, cs) : null;
       if (reason || el.tagName === "IMG") {
         if (rect && visible) {
-          if (image) items.push({ type: "image", ...rect, ...image, alpha: opacity });
+          if (!stepsInPicture && el.querySelector(STEP_MARK)) stepsInPicture = reason || "image";
+          if (image) emit({ type: "image", ...rect, ...image, alpha: opacity });
           else {
             const chars = textIn(el);
             shotToken(el, "whole", reason || "image", rect);
@@ -519,6 +534,43 @@ export function extractSlide(slideNumber) {
     };
   }
   walk(slide, 1);
+
+  // Each item's build: the step it arrives at (the latest data-step around it) and with which
+  // data-effect, and the step it leaves at (the earliest data-step-out around it). `rank` is its
+  // step element's place among the slide's, the order the presenter staggers arrivals in.
+  const marks = Array.from(slide.querySelectorAll(STEP_MARK));
+  const stepOf = (value) =>
+    value === null || value === "" || !Number.isFinite(Number(value)) ? null : Math.floor(Number(value));
+  const builds = new Map();
+  function buildOf(el) {
+    if (builds.has(el)) return builds.get(el);
+    let at = 0;
+    let out = null;
+    let effect = "";
+    let outEffect = "";
+    let rank = -1;
+    for (let node = el; node && node !== slide; node = node.parentElement) {
+      const step = stepOf(node.getAttribute("data-step"));
+      const leaves = stepOf(node.getAttribute("data-step-out"));
+      if (step !== null && step > at) {
+        at = step;
+        effect = node.getAttribute("data-effect") || "";
+        rank = marks.indexOf(node);
+      }
+      if (leaves !== null && (out === null || leaves < out)) {
+        out = leaves;
+        outEffect = node.getAttribute("data-effect") || "";
+        if (rank < 0) rank = marks.indexOf(node);
+      }
+    }
+    const build = at > 0 || out !== null ? { at, out, effect, outEffect, rank } : null;
+    builds.set(el, build);
+    return build;
+  }
+  items.forEach((item, i) => {
+    const build = buildOf(owners[i]);
+    if (build) item.build = build;
+  });
 
   // Speaker notes: a .speaker-notes inside the slide, or the element right after it.
   const notesEl =
@@ -562,6 +614,8 @@ export function extractSlide(slideNumber) {
     backgroundShot,
     items,
     notes,
+    stepsInText,
+    stepsInPicture,
     stats: { editableChars, rasterText, rasterArea, shots },
   };
 }

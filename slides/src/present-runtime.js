@@ -30,7 +30,7 @@ export function chartDefaults(animations) {
  * `alive` is set only when the app serves the deck: the audience and presenter views fetch it every
  * `aliveEveryMs` so the server knows a presentation is open and does not shut down mid-talk.
  * The toolbars carry no motion, play or export controls: how a deck and its slides move is set on
- * the Edit page, and exports are made on the Export page. M and A stay as keys, for a live change
+ * the Edit page, and exports are made from the deck view. M and A stay as keys, for a live change
  * mid-talk that is never saved.
  * `motion` ("on" or "off") is the deck's motion setting; M turns it off or on live, in both views.
  * Next and previous walk a slide's steps (motion.js) before they leave it, and going back lands on

@@ -286,11 +286,13 @@ Export and import (the app's Export menu on Edit and each library card does the 
                                    A slide too complex to map is one picture, and the result lists
                                    which (--images: every slide a picture). Google Slides opens it:
                                    upload it to Google Drive, then Open with Google Slides
-                                   --steps (any format): a stepped slide becomes a page or slide
-                                   per step, then the finished slide; without it, each exports
-                                   finished, and a slide that cycles always does. --animated
-                                   (.pptx and Google Slides): each slide that moves is its GIF,
-                                   which plays in a slide show but is not editable
+                                   A slide that builds plays its steps as native animations,
+                                   one click per step, and stays editable; a slide whose motion
+                                   has no native form (a scene, a morph, a cycle, a spotlight) is
+                                   its GIF, and the result lists which went which way and why.
+                                   --no-animations: every slide finished. --steps (any format):
+                                   a stepped slide becomes a page or slide per step, then the
+                                   finished slide. --animated: every slide that moves is its GIF
   export <deck> --gif <slide> [--out file.gif]
                                    The slide's motion as a looping GIF, played as Present plays
                                    it; it opens and ends on the finished slide

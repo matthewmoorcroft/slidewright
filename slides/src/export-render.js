@@ -8,7 +8,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { DECK_HTML } from "./deck-config.js";
-import { DEFAULT_PLAY, MOTION_CSS, applyStep, playOf, stepTotal } from "./motion.js";
+import { DEFAULT_PLAY, MOTION_CSS, applyStep, clearStep, playOf, stepTotal } from "./motion.js";
 
 export const SLIDE_WIDTH = 1280;
 export const SLIDE_HEIGHT = 720;
@@ -24,6 +24,7 @@ html, body { background: transparent !important; }
 html[data-sw-solo] .slide[data-sw-top]:not([data-sw-current]) { display: none !important; }
 *, *::before, *::after { animation-duration: 0s !important; animation-delay: 0s !important; transition-duration: 0s !important; transition-delay: 0s !important; caret-color: transparent !important; }
 html[data-sw-isolate] * { visibility: hidden !important; }
+.slide[data-sw-every-step] [data-step-out] { visibility: visible !important; }
 html[data-sw-isolate="whole"] [data-sw-shot-now], html[data-sw-isolate="whole"] [data-sw-shot-now] * { visibility: visible !important; }
 html[data-sw-isolate="own"] [data-sw-shot-now] { visibility: visible !important; -webkit-text-fill-color: transparent !important; }
 html[data-sw-isolate="own"] [data-sw-shot-now]::before, html[data-sw-isolate="own"] [data-sw-shot-now]::after { visibility: visible !important; -webkit-text-fill-color: currentcolor !important; }
@@ -203,6 +204,118 @@ export async function renderPdf(page, slides) {
     preferCSSPageSize: true,
     timeout: 0,
   });
+}
+
+// Runs in the page: whether a stepped slide is a pure build, where each step only shows or hides
+// whole parts, or a scene, whose CSS changes how shown parts look or where they sit from one step
+// to the next (a scene reading data-before, a reflowing step transition, a spotlight). Every part
+// on the slide at a step must look and sit exactly as it does at the first step it is on. The
+// step functions come in as arguments; the slide ends finished, with no step state.
+function stepScene(apply, clear, number) {
+  const slide = document.querySelectorAll(".slide[data-sw-top]")[number - 1];
+  if (!slide) return null;
+  const marks = Array.from(slide.querySelectorAll("[data-step], [data-step-out]"));
+  const all = Array.from(slide.querySelectorAll("*"));
+  const signature = (el) => {
+    const cs = getComputedStyle(el);
+    const box = el.getBoundingClientRect();
+    return [
+      Math.round(box.left),
+      Math.round(box.top),
+      Math.round(box.width),
+      Math.round(box.height),
+      cs.opacity,
+      cs.transform,
+      cs.color,
+      cs.backgroundColor,
+      cs.borderTopColor,
+      cs.clipPath,
+      cs.filter,
+      cs.fontSize,
+      cs.fontWeight,
+      cs.fill,
+      cs.stroke,
+    ].join("|");
+  };
+  const first = new Map();
+  let changed = null;
+  const total = apply(slide, 0).total;
+  for (let step = 0; step <= total && !changed; step++) {
+    apply(slide, step);
+    const hidden = new Set(marks.filter((mark) => !mark.hasAttribute("data-shown")));
+    for (const el of all) {
+      let off = false;
+      for (let node = el; node && node !== slide; node = node.parentElement) {
+        if (hidden.has(node)) {
+          off = true;
+          break;
+        }
+      }
+      if (off) continue;
+      const now = signature(el);
+      if (!first.has(el)) first.set(el, now);
+      else if (first.get(el) !== now) {
+        changed = { step, tag: el.tagName.toLowerCase() };
+        break;
+      }
+    }
+  }
+  clear(slide);
+  return changed;
+}
+
+/**
+ * Whether slide `n` (its place on the page) is a scene rather than a pure build: null for a pure
+ * build, or the first step at which a part already on the slide changes.
+ * @param {any} page
+ * @param {number} n
+ * @returns {Promise<{ step: number, tag: string } | null>}
+ */
+export async function sceneChange(page, n) {
+  return page.evaluate(`(${stepScene})(${applyStep}, ${clearStep}, ${Number(n)})`);
+}
+
+/**
+ * Put slide `n` in its every-step state for extraction, or back: everything that arrives or
+ * leaves with a step shows, so each part becomes a shape a native build can show and hide.
+ * @param {any} page
+ * @param {number} n
+ * @param {boolean} on
+ */
+export async function showEveryStep(page, n, on) {
+  await page.evaluate(
+    (number, value) => {
+      document.querySelectorAll(".slide[data-sw-top]")[number - 1]?.toggleAttribute("data-sw-every-step", value);
+    },
+    n,
+    on,
+  );
+}
+
+/**
+ * The deck's motion tokens on slide `n`, in ms and px: how long a part takes to arrive, how far
+ * apart arrivals start and how far a part travels (MOTION_CSS, which a pack or deck may set).
+ * @param {any} page
+ * @param {number} n
+ */
+export async function motionTokens(page, n) {
+  return page.evaluate((number) => {
+    const slide = document.querySelectorAll(".slide[data-sw-top]")[number - 1];
+    if (!slide) return {};
+    const cs = getComputedStyle(slide);
+    const time = (name) => {
+      const value = cs.getPropertyValue(name).trim();
+      const n = parseFloat(value);
+      if (!Number.isFinite(n)) return undefined;
+      return /ms$/.test(value) ? n : /s$/.test(value) ? n * 1000 : n;
+    };
+    const distance = parseFloat(cs.getPropertyValue("--motion-distance"));
+    return {
+      duration: time("--motion-duration"),
+      stagger: time("--motion-stagger"),
+      ...(Number.isFinite(distance) ? { distance } : {}),
+    };
+  }, n);
 }
 
 /** Show only slide `n`, at the top-left of the viewport. */

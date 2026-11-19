@@ -13,11 +13,15 @@
 //            fonts), uploaded to the user's own Drive as a new private Google Slides file
 //            (google-slides.js). It is a derived copy: the HTML deck stays the source of truth.
 //
-// Every format shows each slide finished. `steps` lays each stepped slide (motion.js) out step by
+// PPTX and GSLIDES animate by default: a stepped slide that is a pure build keeps its editable
+// shapes and plays its steps as native click animations (pptx-animate.js), and a slide whose motion
+// has no native form for that app (a scene, a morph, a cycle, a picture slide, an effect Google
+// Slides lacks) is one picture, its animated GIF (record.js), which PowerPoint and Google Slides
+// play in a slide show. The result lists which slides went which way and why. `still` shows every
+// slide finished, as a PDF always does. `steps` lays each stepped slide (motion.js) out step by
 // step instead: a page or slide per earlier step, then the finished slide, which alone keeps the
-// speaker notes. A slide that plays on a cycle still exports finished. `animated` (PPTX and
-// GSLIDES) makes each slide that moves one picture, its animated GIF (record.js), which PowerPoint
-// and Google Slides play in a slide show; the slide is then not editable.
+// speaker notes; a slide that plays on a cycle exports finished. `animated` makes every slide that
+// moves its GIF.
 //
 //   GIF      one slide's motion as a looping GIF that opens and ends on the finished slide.
 //
@@ -35,11 +39,22 @@ import * as cheerio from "cheerio";
 import { parseArgs } from "./args.js";
 import { launchBrowser } from "./browser.js";
 import { DECK_HTML, EXPORTS_DIR, deckDirFor, readDeckConfig } from "./deck-config.js";
-import { openDeck, photograph, renderPdf, showOnly, SLIDE_HEIGHT, SLIDE_WIDTH } from "./export-render.js";
+import {
+  motionTokens,
+  openDeck,
+  photograph,
+  renderPdf,
+  sceneChange,
+  showEveryStep,
+  showOnly,
+  SLIDE_HEIGHT,
+  SLIDE_WIDTH,
+} from "./export-render.js";
 import { copyLabels, googleCredentials, uploadAsGoogleSlides } from "./google-slides.js";
 import { movingSlides, recordSlideGif, slideMotion } from "./record.js";
 import { APP_NAME, DECK_COMMAND } from "./identity.js";
 import { deckTitle } from "./library.js";
+import { DEFAULT_PLAY, parsedStepTotal, playOf } from "./motion.js";
 import { buildSplitDeck, isSplitDeck } from "./slide-files.js";
 import { deckSource, recordNote } from "./snapshots.js";
 
@@ -143,7 +158,48 @@ async function embedDeckFonts(page, bytes, used) {
   };
 }
 
-async function exportPptx(page, slides, { title, images, target, embed, animations = new Map() }) {
+/**
+ * How each slide that moves exports natively, before the browser looks at it: a candidate for
+ * native builds, or its GIF or finished, and why. Only slides that move are listed. What the
+ * browser finds (a scene, a picture slide, an effect the target lacks) can still send a candidate
+ * to its GIF (`exportPptx`).
+ * @param {string} html deck.html
+ * @param {{ enabled?: boolean, play?: "steps" | "cycle" }} [motion] deck.json motion
+ * @returns {Map<number, { plan: "native" | "gif" | "finished", reason?: string }>}
+ */
+export function motionPlan(html, { enabled = true, play = DEFAULT_PLAY } = {}) {
+  const $ = cheerio.load(html);
+  /** @type {Map<number, { plan: "native" | "gif" | "finished", reason?: string }>} */
+  const plans = new Map();
+  $(".slide")
+    .toArray()
+    .filter((element) => $(element).parents(".slide").length === 0)
+    .forEach((element, i) => {
+      const number = i + 1;
+      const slide = $(element);
+      const steps = parsedStepTotal($, element);
+      const morphIn = number > 1 && slide.attr("data-transition") === "morph";
+      if (slide.attr("data-play") === "still" || (!steps && !morphIn)) return;
+      if (!enabled) plans.set(number, { plan: "finished", reason: "the deck's motion is off" });
+      else if (morphIn) plans.set(number, { plan: "gif", reason: "it is entered by a morph from the slide before" });
+      else if (playOf(slide.attr("data-play"), play) === "cycle") {
+        plans.set(number, { plan: "gif", reason: "it plays itself on a cycle, and a native build waits for clicks" });
+      } else if (slide.attr("data-step-transition") === "morph") {
+        plans.set(number, { plan: "gif", reason: "its parts glide to new places as the steps change (a morph scene)" });
+      } else if (slide.attr("data-spotlight") !== undefined) {
+        plans.set(number, { plan: "gif", reason: "its spotlight dims earlier steps while the build runs" });
+      } else plans.set(number, { plan: "native" });
+    });
+  return plans;
+}
+
+const TARGET_LABEL = { powerpoint: "PowerPoint", google: "Google Slides" };
+
+async function exportPptx(
+  page,
+  slides,
+  { title, images, target, embed, animations = new Map(), native = null, recordGif = null },
+) {
   // Loaded on use, so the server and the CLI start without pptxgenjs.
   const { extractSlide } = await import("./pptx-extract.js");
   const { fontSlot } = await import("./pptx-fonts.js");
@@ -152,18 +208,37 @@ async function exportPptx(page, slides, { title, images, target, embed, animatio
     addPictureSlide,
     countFonts,
     createPresentation,
+    describeReason,
     planSlide,
     setThemeFont,
     writePresentation,
   } = await import("./pptx-build.js");
+  const { addNativeAnimations, unsupportedEffects } = await import("./pptx-animate.js");
   const pptx = createPresentation({ title, author: APP_NAME });
   const report = [];
   /** @type {Map<string, number>} */
   const usage = new Map();
   /** @type {Map<string, Set<string>>} */
   const used = new Map();
-  for (const slide of slides) {
+  // Native builds: what each moving slide became, and the builds to write into the file.
+  /** @type {{ native: any[], gif: any[], finished: any[] }} */
+  const motion = { native: [], gif: [], finished: [] };
+  const builtSlides = [];
+  for (const [index, slide] of slides.entries()) {
     await showOnly(page, slide.number);
+    /** @type {{ plan: "native" | "gif" | "finished", reason?: string } | undefined} */
+    let decision = native && slide.step === null ? native.get(slide.slide) : undefined;
+    // A scene changes how parts look between steps, which clicks that show and hide cannot play.
+    if (decision?.plan === "native") {
+      const change = await sceneChange(page, slide.number).catch(() => null);
+      if (change) {
+        decision = {
+          plan: "gif",
+          reason: `its look changes at step ${change.step} beyond parts arriving and leaving (a step-driven scene)`,
+        };
+      }
+    }
+    if (decision?.plan === "native") await showEveryStep(page, slide.number, true);
     let record;
     try {
       record = await page.evaluate(extractSlide, slide.number);
@@ -174,7 +249,43 @@ async function exportPptx(page, slides, { title, images, target, embed, animatio
     if (record && slide.step !== null) record.notes = "";
     const plan = planSlide(record, { images });
     const hidden = slide.skipped;
-    const animation = slide.step === null ? animations.get(slide.slide) : undefined;
+    if (decision?.plan === "native") {
+      const builds = (record?.items ?? []).map((item) => item.build).filter(Boolean);
+      const missing = unsupportedEffects(builds, target);
+      if (plan.mode === "image") {
+        decision = { plan: "gif", reason: `the slide exports as one picture (${plan.reason})` };
+      } else if (record?.stepsInPicture) {
+        decision = { plan: "gif", reason: `its steps are inside a ${describeReason(record.stepsInPicture)}` };
+      } else if (record?.stepsInText) {
+        decision = { plan: "gif", reason: "a step arrives inside a line of text" };
+      } else if (missing.length) {
+        decision = {
+          plan: "gif",
+          reason: `${TARGET_LABEL[target]} has no native ${missing.map((name) => `"${name}"`).join(", ")} effect`,
+        };
+      } else if (!builds.length) {
+        decision = { plan: "finished", reason: "nothing on it arrives or leaves" };
+      }
+      if (decision.plan !== "native") await showEveryStep(page, slide.number, false);
+    }
+    // A skipped slide never becomes a picture: it stays an editable hidden slide.
+    if (decision?.plan === "gif" && hidden) {
+      decision = { plan: "finished", reason: `skipped, so kept editable instead of its GIF (${decision.reason})` };
+    }
+    let animation = slide.step === null ? animations.get(slide.slide) : undefined;
+    if (decision?.plan === "gif" && recordGif) {
+      try {
+        animation = await recordGif(slide.slide);
+        motion.gif.push({ slide: slide.slide, reason: decision.reason });
+      } catch (error) {
+        motion.finished.push({
+          slide: slide.slide,
+          reason: `its GIF could not be recorded (${error instanceof Error ? error.message : String(error)})`,
+        });
+      }
+    } else if (decision?.plan === "finished") {
+      motion.finished.push({ slide: slide.slide, reason: decision.reason });
+    }
     if (animation) {
       addPictureSlide(pptx, animation, { hidden, notes: record?.notes ?? "", type: "gif" });
       report.push({
@@ -215,7 +326,17 @@ async function exportPptx(page, slides, { title, images, target, embed, animatio
           )
         ).png;
       }
-      addNativeSlide(pptx, record, photos, { hidden, background, target });
+      const builds = decision?.plan === "native" ? [] : null;
+      addNativeSlide(pptx, record, photos, { hidden, background, target, builds });
+      if (builds) {
+        await showEveryStep(page, slide.number, false);
+        builtSlides.push({
+          index: index + 1,
+          slide: slide.slide,
+          builds,
+          motion: await motionTokens(page, slide.number),
+        });
+      }
     }
     report.push({
       number: slide.number,
@@ -228,18 +349,35 @@ async function exportPptx(page, slides, { title, images, target, embed, animatio
   }
   const themeFont = setThemeFont(pptx, usage);
   let bytes = await writePresentation(pptx);
+  if (builtSlides.length) {
+    const animated = addNativeAnimations(bytes, builtSlides, { target });
+    bytes = animated.bytes;
+    for (const written of animated.slides) {
+      const built = builtSlides.find((entry) => entry.index === written.index);
+      motion.native.push({ slide: built?.slide, clicks: written.clicks, effects: written.effects });
+    }
+  }
   let fonts = null;
   if (embed && used.size) {
     fonts = await embedDeckFonts(page, bytes, used);
     bytes = fonts.bytes;
   }
-  return { bytes, report, themeFont, fonts };
+  return { bytes, report, themeFont, fonts, motion };
 }
 
 /** The deck's motion.play; a deck.json that does not read plays as one without a setting. */
 function deckPlayOf(deckDir) {
   try {
     return readDeckConfig(deckDir).config.motion.play;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The deck's motion setting; a deck.json that does not read has motion on. */
+function deckMotionOf(deckDir) {
+  try {
+    return readDeckConfig(deckDir).config.motion;
   } catch {
     return undefined;
   }
@@ -317,11 +455,14 @@ function uploadFailureMessage(error) {
  * Export a deck folder.
  * @param {string} deckDir
  * @param {{ format: "pdf" | "pptx" | "gslides" | "gif", out?: string, images?: boolean, steps?: boolean,
- *   animated?: boolean, slide?: number, browser?: any, now?: () => Date, upload?: boolean, embedFonts?: boolean,
+ *   animated?: boolean, still?: boolean, slide?: number, browser?: any, now?: () => Date, upload?: boolean,
+ *   embedFonts?: boolean,
  *   google?: { credentials?: { token: string, quotaProject: string }, fetchImpl?: typeof fetch,
  *     env?: NodeJS.ProcessEnv } }} options
- *   `steps` lays stepped slides out step by step; `animated` makes each moving slide its GIF; a
- *   GIF export records `slide`. `browser` is a launched puppeteer Browser to
+ *   A PowerPoint or Google Slides export animates by default: each slide that moves gets native
+ *   click builds where the target can play them, and is its GIF where not (`motionPlan`).
+ *   `still` exports every slide finished, with no motion; `steps` lays stepped slides out step by
+ *   step; `animated` makes every moving slide its GIF; a GIF export records `slide`. `browser` is a launched puppeteer Browser to
  *   reuse (not closed). `upload: false` writes the
  *   Google Slides .pptx without uploading it; `google` replaces the login and network, for tests.
  * @returns {Promise<Record<string, any>>}
@@ -334,6 +475,7 @@ export async function exportDeck(
     images = false,
     steps = false,
     animated = false,
+    still = false,
     slide,
     browser,
     now = () => new Date(),
@@ -344,7 +486,12 @@ export async function exportDeck(
 ) {
   const spec = EXPORT_FORMATS[format];
   if (!spec) throw new AxiError(`Unknown export format ${format}`, "VALIDATION_ERROR");
-  if (steps && animated) throw new AxiError("Export --steps or --animated, not both", "VALIDATION_ERROR");
+  if ([steps, animated, still].filter(Boolean).length > 1) {
+    throw new AxiError("Export one of --steps, --animated or --no-animations", "VALIDATION_ERROR");
+  }
+  if (still && format !== "pptx" && format !== "gslides") {
+    throw new AxiError("--no-animations applies to --pptx and --gslides only: a PDF never moves", "VALIDATION_ERROR");
+  }
   if (animated && format !== "pptx" && format !== "gslides") {
     throw new AxiError("--animated applies to --pptx and --gslides only: a PDF cannot move", "VALIDATION_ERROR");
   }
@@ -372,6 +519,9 @@ export async function exportDeck(
   let fonts = null;
   /** @type {Map<number, Buffer>} */
   const animations = new Map();
+  let motion = null;
+  // Native builds, with a GIF where they cannot play: the default for PowerPoint and Google Slides.
+  const nativeMode = (format === "pptx" || format === "gslides") && !steps && !animated && !still;
   try {
     if (animated) {
       // Skipped slides stay editable hidden slides; every other slide that moves is its GIF.
@@ -390,13 +540,19 @@ export async function exportDeck(
     try {
       if (format === "pdf") bytes = await renderPdf(opened.page, slides);
       else {
-        ({ bytes, report, fonts } = await exportPptx(opened.page, slides, {
+        const native = nativeMode
+          ? motionPlan(readFileSync(path.join(deckDir, DECK_HTML), "utf8"), deckMotionOf(deckDir))
+          : null;
+        ({ bytes, report, fonts, motion } = await exportPptx(opened.page, slides, {
           title,
           images,
           target: format === "gslides" ? "google" : "powerpoint",
           // Google Slides ignores embedded fonts and uses its own Google Fonts.
           embed: format === "pptx" && embedFonts && !images,
           animations,
+          native: native?.size ? native : null,
+          recordGif: async (number) =>
+            (await recordSlideGif(chrome, deckDir, number, { every: deckEveryOf(deckDir) })).gif,
         }));
       }
     } finally {
@@ -436,6 +592,10 @@ export async function exportDeck(
   const summaryParts = [`Exported ${spec.label}: ${exported} ${unit}${exported === 1 ? "" : "s"} to ${where}`];
   if (stepped.length) summaryParts[0] += `, one per step of ${numbersText(stepped)}`;
   if (animations.size) summaryParts.push(`${numbersText([...animations.keys()])} animated (GIF)`);
+  if (motion?.native.length) {
+    summaryParts.push(`${numbersText(motion.native.map((entry) => entry.slide))} with native builds`);
+  }
+  if (motion?.gif.length) summaryParts.push(`${numbersText(motion.gif.map((entry) => entry.slide))} as GIFs`);
   if (googleFile) summaryParts.push(`a new Google Slides copy, made from ${source?.label}`);
   if (uploadError) summaryParts.push(`not uploaded to Google Slides (${uploadFailureMessage(uploadError)})`);
   if (format === "pdf" && skipped.length) summaryParts.push(`${numbersText(skipped)} skipped`);
@@ -453,6 +613,10 @@ export async function exportDeck(
         bytes: bytes.length,
         ...(steps ? { steps: true } : {}),
         ...(animated ? { animated: true } : {}),
+        ...(still ? { still: true } : {}),
+        ...(motion && (motion.native.length || motion.gif.length)
+          ? { native: motion.native.map((entry) => entry.slide), gif: motion.gif.map((entry) => entry.slide) }
+          : {}),
         ...(googleFile ? { google_slides: googleFile } : {}),
         ...(source ? { source } : {}),
       },
@@ -475,6 +639,15 @@ export async function exportDeck(
     slides: deckSlides.length,
     ...(steps ? { stepped_slides: stepped } : {}),
     ...(animated ? { animated_slides: [...animations.keys()] } : {}),
+    ...(still ? { animations: "none" } : {}),
+    ...(motion && (motion.native.length || motion.gif.length || motion.finished.length)
+      ? {
+          animations: "native",
+          native_slides: motion.native,
+          gif_slides: motion.gif,
+          ...(motion.finished.length ? { finished_slides: motion.finished } : {}),
+        }
+      : {}),
     ...(format === "pdf"
       ? { pages: exported, ...(skipped.length ? { skipped_slides_left_out: skipped } : {}) }
       : {
@@ -486,7 +659,7 @@ export async function exportDeck(
               }
             : {}),
           ...(steps ? { exported_slides: report.length } : {}),
-          editable_slides: report.length - pictures.length - animations.size,
+          editable_slides: report.length - pictures.length - report.filter((entry) => entry.mode === "animated").length,
           ...(pictures.length
             ? {
                 picture_slides: pictures.map((entry) => ({
@@ -519,17 +692,17 @@ export async function exportDeck(
 }
 
 /**
- * `deck export <deck> --pdf|--pptx|--gslides|--gif <slide> [--out file] [--steps | --animated] [--images]
- * [--no-upload] [--no-embed-fonts]`.
+ * `deck export <deck> --pdf|--pptx|--gslides|--gif <slide> [--out file] [--no-animations | --steps |
+ * --animated] [--images] [--no-upload] [--no-embed-fonts]`.
  * @param {string[]} args
  */
 export async function runExport(args) {
   const { positional, flags, switches } = parseArgs(args, {
     values: ["out", "gif"],
-    booleans: ["pdf", "pptx", "gslides", "steps", "animated", "images", "no-upload", "no-embed-fonts"],
+    booleans: ["pdf", "pptx", "gslides", "steps", "animated", "no-animations", "images", "no-upload", "no-embed-fonts"],
   });
   const usage = [
-    `Run \`${DECK_COMMAND} export <deck> --pdf|--pptx|--gslides|--gif <slide> [--out file] [--steps | --animated] [--images] [--no-upload] [--no-embed-fonts]\``,
+    `Run \`${DECK_COMMAND} export <deck> --pdf|--pptx|--gslides|--gif <slide> [--out file] [--no-animations | --steps | --animated] [--images] [--no-upload] [--no-embed-fonts]\``,
   ];
   const formats = [...["pdf", "pptx", "gslides"].filter((name) => switches[name]), ...(flags.gif ? ["gif"] : [])];
   if (positional.length !== 1) throw new AxiError("export takes one deck", "VALIDATION_ERROR", usage);
@@ -551,8 +724,11 @@ export async function runExport(args) {
   if (switches.animated && format !== "pptx" && format !== "gslides") {
     throw new AxiError("--animated applies to --pptx and --gslides only", "VALIDATION_ERROR", usage);
   }
-  if (switches.animated && switches.steps) {
-    throw new AxiError("Export --steps or --animated, not both", "VALIDATION_ERROR", usage);
+  if (switches["no-animations"] && format !== "pptx" && format !== "gslides") {
+    throw new AxiError("--no-animations applies to --pptx and --gslides only", "VALIDATION_ERROR", usage);
+  }
+  if ([switches.animated, switches.steps, switches["no-animations"]].filter(Boolean).length > 1) {
+    throw new AxiError("Export one of --steps, --animated or --no-animations", "VALIDATION_ERROR", usage);
   }
   if (switches.images && (format === "pdf" || format === "gif")) {
     throw new AxiError("--images applies to --pptx and --gslides only", "VALIDATION_ERROR", usage);
@@ -570,12 +746,18 @@ export async function runExport(args) {
     images: Boolean(switches.images),
     steps: Boolean(switches.steps),
     animated: Boolean(switches.animated),
+    still: Boolean(switches["no-animations"]),
     ...(format === "gif" ? { slide } : {}),
     upload: !switches["no-upload"],
     embedFonts: !switches["no-embed-fonts"],
   });
   const help = [];
   if (format === "gslides") help.push(result.google_slides ? DERIVED_COPY_NOTE : GOOGLE_SLIDES_STEPS);
+  if (result.gif_slides?.length) {
+    help.push(
+      "GIF slides play their motion in a slide show but are not editable; pass --no-animations for every slide editable and finished",
+    );
+  }
   if (format !== "pdf" && "picture_slides" in result) {
     help.push("Picture slides look exactly like the deck but their text is not editable; the notes are kept");
   }

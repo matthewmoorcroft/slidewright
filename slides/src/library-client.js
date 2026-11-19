@@ -170,18 +170,21 @@ function deleteButton(deck) {
   return button;
 }
 
-// The card's Export menu: the same formats and links as the Edit page's (export-routes.js), each
-// opening the deck's Export page, which exports and reports what happened.
+// The card's Export menu: the same formats as the Edit page's (export-routes.js). The export
+// panel's script (/deck-export.js) opens over the library and starts the format clicked; without
+// it each item links to the deck's Edit page with the panel open.
 function exportMenu(deck) {
   const menu = el("details", "export-menu");
   menu.dataset.exportMenu = "";
+  menu.dataset.deckId = deck.id;
+  menu.dataset.deckTitle = deck.title || "";
   const summary = el("summary", "deck-action", "Export");
   summary.title = "Export this deck as PDF, PowerPoint or for Google Slides";
   const items = el("div", "export-menu-list");
   items.setAttribute("role", "menu");
   for (const { format, label, hint } of Array.isArray(config.exportMenu) ? config.exportMenu : []) {
     const link = /** @type {HTMLAnchorElement} */ (el("a", "", label));
-    link.href = `/deck/${deck.id}/export?format=${encodeURIComponent(format)}`;
+    link.href = `/deck/${encodeURIComponent(deck.id)}/edit?export=${encodeURIComponent(format)}`;
     link.dataset.exportFormat = format;
     link.append(el("small", "", hint));
     items.append(link);

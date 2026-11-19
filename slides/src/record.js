@@ -1,6 +1,6 @@
 /* global document, window, requestAnimationFrame */
 // Recording one slide's motion as an animated GIF (gif.js), for `deck export --gif <slide>` and
-// the PowerPoint and Google Slides exports' Animated mode. The slide plays in the real presenter
+// the PowerPoint and Google Slides exports' slides that cannot animate natively. The slide plays in the real presenter
 // (decoratePresent, so builds, scenes, spotlights and morphs look as they do in Present) in
 // headless Chrome at 1280x720. Each press pauses every animation it starts and moves them on a
 // frame at a time, so a recording never depends on how fast the machine is.
