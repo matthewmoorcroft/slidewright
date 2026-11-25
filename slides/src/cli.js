@@ -7,6 +7,8 @@ import {
   DEFAULT_DECKS_DIR,
   DEFAULT_PORT,
   DESIGNS_DIR_ENV,
+  HOSTED_TOKEN_COMMAND_ENV,
+  HOSTED_URL_ENV,
   PORT_ENV,
   PRESENT_WINDOW_ENV,
   STATE_DIR_ENV,
@@ -78,6 +80,7 @@ const SUBCOMMANDS = {
   restore: async (args) => (await history()).runRestore(args),
   diff: async (args) => (await history()).runDiff(args),
   export: async (args) => (await import("./export.js")).runExport(args),
+  hosted: async (args) => (await import("./hosted/publish.js")).runHosted(args),
   "import-tellr": async (args) => {
     const result = await (await import("./import-tellr.js")).runImportTellr(args);
     return registered(result, result.deck_html);
@@ -311,6 +314,17 @@ Export and import (the app's Export menu on Edit and each library card does the 
                                    data-skip. Charts, SmartArt, drawn shapes, video and animations
                                    do not carry over: the result and import-report.md list them per
                                    slide, with their text, to rebuild in the first round
+
+Hosted review (a hosting app holds a published copy; the deck's source stays here):
+  hosted publish <deck> [--url <app>] [--grant <person>=view|edit|manage,…] [--id <id>] [--title "T"]
+                                   Upload the built deck (deck.html, deck.json, theme/ and its
+                                   files; never snapshots, rounds, exports, slides/ or materials/)
+                                   as a new version, with your own token from
+                                   ${HOSTED_TOKEN_COMMAND_ENV}. The first publish makes you the
+                                   owner; later ones need edit, and --grant needs manage. Reviewers'
+                                   agents read it through the app's MCP door at <app>/mcp
+  hosted decks [--url <app>]       List the hosted decks you can see and your access to each.
+                                   --url defaults to ${HOSTED_URL_ENV}
 
 History (snapshots/ in the deck folder: full copies, never deleted, indexed in INDEX.md):
   snapshot <deck> [--label "sent to the customer"]

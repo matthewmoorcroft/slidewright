@@ -35,3 +35,8 @@ export const PRESENT_BROWSER_ENV = "SLIDEWRIGHT_PRESENT_BROWSER";
 // for the Drive call comes from the second variable, else the gcloud credentials file.
 export const GOOGLE_TOKEN_ENV = "SLIDEWRIGHT_GOOGLE_ACCESS_TOKEN";
 export const GOOGLE_QUOTA_PROJECT_ENV = "SLIDEWRIGHT_GOOGLE_QUOTA_PROJECT";
+// `deck hosted` publishes to a hosting app for review: its URL, and a command that prints a bearer
+// token for the person publishing (raw, or JSON with an `access_token` field), so the token is
+// never typed, printed or stored.
+export const HOSTED_URL_ENV = "SLIDEWRIGHT_HOSTED_URL";
+export const HOSTED_TOKEN_COMMAND_ENV = "SLIDEWRIGHT_HOSTED_TOKEN_COMMAND";
