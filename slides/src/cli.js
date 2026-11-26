@@ -325,6 +325,13 @@ Hosted review (a hosting app holds a published copy; the deck's source stays her
                                    agents read it through the app's MCP door at <app>/mcp
   hosted decks [--url <app>]       List the hosted decks you can see and your access to each.
                                    --url defaults to ${HOSTED_URL_ENV}
+  Reviewers' agents comment through the app's MCP tools (add_comment, reply). The owner's loop,
+  in your own agent connected to the same app:
+    1. list_comments (open ones). A comment marked flagged was made on a slide since deleted or
+       changed, so check it against the slide as it is now
+    2. apply each one to the local deck with the commands above (apply, apply-ops, check)
+    3. \`hosted publish\` the new version. Every comment is kept across versions, never deleted
+    4. resolve_comment each one you dealt with, with a short note (reopen_comment undoes it)
 
 History (snapshots/ in the deck folder: full copies, never deleted, indexed in INDEX.md):
   snapshot <deck> [--label "sent to the customer"]

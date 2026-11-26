@@ -3,8 +3,8 @@
 // every other person holds one level on it. Opening the hosting app at all is the platform's own
 // check, before any request reaches this module.
 //
-//   CAN_VIEW    see the deck, its slides and its comments (and, from the comment slice, comment)
-//   CAN_EDIT    also publish a new version of the deck
+//   CAN_VIEW    see the deck, its slides and its comments, and comment and reply
+//   CAN_EDIT    also resolve and reopen comments, and publish a new version of the deck
 //   CAN_MANAGE  also change who has access
 //
 // A caller without a level on a deck is told the deck does not exist, so deck names never leak.
@@ -15,6 +15,8 @@ export const LEVELS = ["CAN_VIEW", "CAN_EDIT", "CAN_MANAGE"];
 /** The lowest level each action needs. */
 const ACTION_LEVEL = {
   read: "CAN_VIEW",
+  comment: "CAN_VIEW",
+  resolve: "CAN_EDIT",
   publish: "CAN_EDIT",
   manage: "CAN_MANAGE",
 };
@@ -74,7 +76,7 @@ export function levelFor(caller, meta) {
   return best;
 }
 
-/** Whether a caller may take an action (`read`, `publish`, `manage`) on a deck. */
+/** Whether a caller may take an action (`read`, `comment`, `resolve`, `publish`, `manage`) on a deck. */
 export function can(caller, meta, action) {
   const needed = ACTION_LEVEL[action];
   if (!needed) throw new Error(`Unknown hosted action: ${action}`);
