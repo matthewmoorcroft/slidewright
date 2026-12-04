@@ -187,9 +187,9 @@ export function mountPresentRoutes(
         sendNotFound(req, res);
         return;
       }
-      // Close: the Edit page stays open in its own window, so presenting ends by closing this one
-      // (and going back to Edit only where the window cannot close itself).
-      const leave = { url: deck.reviewUrl ?? "/", label: "Close" };
+      // Exit: Present opens in the tab it was started from, so leaving steps back to the page it
+      // came from; a window opened for it (another screen, or an app window) closes instead.
+      const leave = { url: deck.reviewUrl ?? "/", label: "Exit" };
       // A split deck presents its slide files as they are now, so an edit shows without a build.
       const source = isSplitDeck(deck.dir) ? readDeckSource(deck.dir) : await readFile(deckHtml, "utf8");
       const motion = deckMotion(deck.dir);

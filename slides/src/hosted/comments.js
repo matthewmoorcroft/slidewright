@@ -1,0 +1,172 @@
+// Comments on a hosted deck: the records, how they fold into threads, and how a comment stays
+// anchored as new versions are published. This module is pure (no files, no callers); the deck
+// store applies the permission checks and does the writing.
+//
+// A comment is a thread, kept as an append-only list of events, each its own file:
+//
+//   comment   a reviewer's note on one slide, as that slide was in one published version
+//   reply     more words on a comment
+//   resolve   the owner's side marks it dealt with (with an optional note)
+//   reopen    it was not dealt with after all (with an optional note)
+//
+// Publishing never touches a comment. Whether a comment still fits its slide is worked out when it
+// is read, by comparing the slide as the comment saw it with the slide in the newest version, so a
+// comment on a slide that was deleted or changed since is flagged, never dropped.
+import { AxiError } from "axi-sdk-js";
+
+import { principalKey } from "./permissions.js";
+
+export const COMMENT_LIMITS = { maxTextChars: 4000, maxEvents: 2000, listDefault: 50, listMax: 200 };
+export const COMMENT_STATUSES = ["open", "resolved", "all"];
+const EVENT_TYPES = new Set(["comment", "reply", "resolve", "reopen"]);
+
+/** Where an event is kept: one file per event, numbered in the order they happened. */
+export function eventPath(deckId, seq) {
+  return `decks/${deckId}/comments/e${String(seq).padStart(6, "0")}.json`;
+}
+
+/** The sequence number in an event file's name, or null for any other name. */
+export function eventSeqOf(fileName) {
+  const match = /^e(\d{6,})\.json$/.exec(fileName);
+  return match ? Number(match[1]) : null;
+}
+
+/** A comment's or reply's text, trimmed; refuses empty, over-long and control characters. */
+export function cleanText(text, { optional = false } = {}) {
+  if (optional && (text === undefined || text === null || text === "")) return undefined;
+  if (typeof text !== "string" || !text.trim()) {
+    throw new AxiError("A comment needs some text", "VALIDATION_ERROR");
+  }
+  const clean = text.trim();
+  if (clean.length > COMMENT_LIMITS.maxTextChars) {
+    throw new AxiError(`Comment text is at most ${COMMENT_LIMITS.maxTextChars} characters`, "VALIDATION_ERROR");
+  }
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(clean)) {
+    throw new AxiError("Comment text holds a control character", "VALIDATION_ERROR");
+  }
+  return clean;
+}
+
+/**
+ * An event read back from its file, or null when it is not a well-formed one (a damaged file
+ * hides that one event, not the deck).
+ */
+export function parseEvent(bytes) {
+  let event;
+  try {
+    event = JSON.parse(bytes.toString("utf8"));
+  } catch {
+    return null;
+  }
+  if (!event || typeof event !== "object" || !EVENT_TYPES.has(event.type)) return null;
+  if (!Number.isInteger(event.seq) || event.seq < 1) return null;
+  if (typeof event.by !== "string" || typeof event.at !== "string") return null;
+  if (event.type === "comment") {
+    if (typeof event.slide_id !== "string" || typeof event.text !== "string") return null;
+    if (!Number.isInteger(event.version) || event.version < 1) return null;
+  } else if (typeof event.comment_id !== "string") {
+    return null;
+  }
+  if (event.type === "reply" && typeof event.text !== "string") return null;
+  return event;
+}
+
+/** The slide records of one published version, or null when there is no such version. */
+export function versionSlides(meta, version) {
+  return meta.versions.find((entry) => entry.version === version)?.slides ?? null;
+}
+
+/** How one slide stands in a version, relative to the slide as a comment saw it. */
+function stateIn(meta, version, slideId, hash) {
+  const slides = versionSlides(meta, version) ?? [];
+  const slide = slides.find((entry) => entry.slide_id === slideId);
+  if (!slide) return "deleted";
+  return slide.hash === hash ? "current" : "changed";
+}
+
+/**
+ * Whether a comment still fits its slide in the newest version: `current`, `changed` (the slide
+ * is there but its content differs from the one commented on) or `deleted`. A flag also names the
+ * first version of the run it is in, so the owner knows when the slide moved on.
+ */
+export function anchorOf(comment, meta) {
+  const latest = meta.versions.at(-1).version;
+  const state = stateIn(meta, latest, comment.slide_id, comment.slide_hash);
+  if (state === "current") return { state };
+  let since = latest;
+  for (let version = latest - 1; version > comment.version; version -= 1) {
+    if (stateIn(meta, version, comment.slide_id, comment.slide_hash) !== state) break;
+    since = version;
+  }
+  return { state, since_version: since };
+}
+
+/**
+ * Fold events (in any order) into threads, oldest comment first. An event about a comment that is
+ * not there is ignored.
+ * @param {any[]} events
+ * @returns {Map<string, any>}
+ */
+export function foldThreads(events) {
+  const threads = new Map();
+  for (const event of [...events].sort((a, b) => a.seq - b.seq)) {
+    if (event.type === "comment") {
+      const id = `c${event.seq}`;
+      threads.set(id, {
+        comment_id: id,
+        slide_id: event.slide_id,
+        slide_title: event.slide_title ?? "",
+        slide_hash: event.slide_hash ?? "",
+        version: event.version,
+        author: event.by,
+        created_at: event.at,
+        text: event.text,
+        status: "open",
+        replies: [],
+        resolution: null,
+        reopened: null,
+      });
+      continue;
+    }
+    const thread = threads.get(event.comment_id);
+    if (!thread) continue;
+    const note = typeof event.text === "string" && event.text ? event.text : undefined;
+    if (event.type === "reply") {
+      thread.replies.push({ reply_id: `r${event.seq}`, author: event.by, at: event.at, text: event.text });
+    } else if (event.type === "resolve" && thread.status === "open") {
+      thread.status = "resolved";
+      thread.resolution = { by: event.by, at: event.at, ...(note ? { note } : {}) };
+      thread.reopened = null;
+    } else if (event.type === "reopen" && thread.status === "resolved") {
+      thread.status = "open";
+      thread.resolution = null;
+      thread.reopened = { by: event.by, at: event.at, ...(note ? { note } : {}) };
+    }
+  }
+  return threads;
+}
+
+/**
+ * A thread as the tools return it: the thread plus where its slide stands now.
+ * @param {any} thread
+ * @param {{ versions: any[] }} meta
+ * @param {{ slide_id: string | null, number: number }[]} currentSlides
+ */
+export function describeThread(thread, meta, currentSlides) {
+  const anchor = anchorOf(thread, meta);
+  const here = currentSlides.find((slide) => slide.slide_id === thread.slide_id);
+  const visible = { ...thread };
+  delete visible.slide_hash;
+  return {
+    ...visible,
+    slide_number: anchor.state === "deleted" ? null : (here?.number ?? null),
+    anchor,
+    flagged: anchor.state !== "current",
+  };
+}
+
+/** Whether a principal wrote a thread's comment (case-insensitive). */
+export function writtenBy(thread, author) {
+  return principalKey(thread.author) === principalKey(author);
+}

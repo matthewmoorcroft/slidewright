@@ -24,8 +24,9 @@ export const USER_PACKS_DIR = "_designs";
 // It is the app's own mark; a design pack is a deck option, never the app's brand.
 export const APP_MARK_SVG =
   "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect x='2' y='6' width='28' height='20' rx='4' fill='%23f5c451'/><path d='M8 13h16M8 19h10' stroke='%2325221f' stroke-width='2.6' stroke-linecap='round'/></svg>";
-// How the app presents a deck: `app` (the default) opens a browser app window with no address bar
-// or tabs, `tab` a normal tab. The variable wins over the saved setting (`deck present-window`).
+// How the app presents a deck: `tab` (the default) presents in the same tab, `app` opens a browser
+// app window with no address bar or tabs. The variable wins over the saved setting
+// (`deck present-window`).
 export const PRESENT_WINDOW_ENV = "SLIDEWRIGHT_PRESENT_WINDOW";
 // The Chromium binary for that app window, when it is not an installed Chrome, Chromium or Edge.
 export const PRESENT_BROWSER_ENV = "SLIDEWRIGHT_PRESENT_BROWSER";
@@ -34,3 +35,8 @@ export const PRESENT_BROWSER_ENV = "SLIDEWRIGHT_PRESENT_BROWSER";
 // for the Drive call comes from the second variable, else the gcloud credentials file.
 export const GOOGLE_TOKEN_ENV = "SLIDEWRIGHT_GOOGLE_ACCESS_TOKEN";
 export const GOOGLE_QUOTA_PROJECT_ENV = "SLIDEWRIGHT_GOOGLE_QUOTA_PROJECT";
+// `deck hosted` publishes to a hosting app for review: its URL, and a command that prints a bearer
+// token for the person publishing (raw, or JSON with an `access_token` field), so the token is
+// never typed, printed or stored.
+export const HOSTED_URL_ENV = "SLIDEWRIGHT_HOSTED_URL";
+export const HOSTED_TOKEN_COMMAND_ENV = "SLIDEWRIGHT_HOSTED_TOKEN_COMMAND";

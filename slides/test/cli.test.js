@@ -48,3 +48,11 @@ test("deck --help says how to run a checkout without touching ~/.slidewright", (
   assert.match(result.stdout, /SLIDEWRIGHT_STATE_DIR=/);
   assert.match(result.stdout, /SLIDEWRIGHT_PORT=/);
 });
+
+test("deck --help describes the hosted review's owner loop", () => {
+  const result = runCli(["deck", "--help"]);
+  assert.equal(result.status, 0, result.stderr);
+  for (const word of ["list_comments", "flagged", "hosted publish", "resolve_comment", "add_comment"]) {
+    assert.ok(result.stdout.includes(word), `the help mentions ${word}`);
+  }
+});

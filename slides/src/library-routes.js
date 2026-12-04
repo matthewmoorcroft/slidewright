@@ -18,7 +18,7 @@
 //   POST /api/trash/:id/restore     move a trashed deck back to its folder and the library
 //   POST /api/trash/:id/delete      remove a trashed deck for good
 //   /designs, /api/designs/...      the Designs pages (design-routes.js)
-//   /deck/:id/export, /api/deck-export/...   the Export page (export-routes.js)
+//   /deck-export.js, /api/deck-export/...    exporting from the deck view (export-routes.js)
 //
 // Only a deck in the library resolves by id, and only a trash entry slidewright made by its trash
 // id. The trash is purged of decks past their 30 days when the server starts and whenever the
@@ -35,7 +35,7 @@ import { DECK_LENGTHS } from "./new-deck.js";
 import { DECK_HTML } from "./deck-config.js";
 import { defaultPackName, listAllPacks } from "./design-packs.js";
 import { mountDesigns, packCard } from "./design-routes.js";
-import { EXPORT_MENU, EXPORT_MENU_STYLE, mountDeckExport } from "./export-routes.js";
+import { EXPORT_MENU, EXPORT_MENU_STYLE, EXPORT_PANEL_SCRIPT, mountDeckExport } from "./export-routes.js";
 import { APP_MARK_SVG, APP_NAME, CLI_BIN } from "./identity.js";
 import {
   addDeck,
@@ -99,6 +99,7 @@ export function createLibraryHtml() {
 <link rel="stylesheet" href="/library.css">
 <link rel="stylesheet" href="/designs.css">
 ${EXPORT_MENU_STYLE}
+${EXPORT_PANEL_SCRIPT}
 </head>
 <body class="lavish library">
 <div class="bar">${appBarStartHtml({ active: "library" })}<div class="spacer" aria-hidden="true"></div><button class="button" id="newDeck" type="button">New deck</button></div>
@@ -268,7 +269,7 @@ export function mountLibrary(
 
   // The Designs pages: every pack, its principles, and making your own (design-routes.js).
   mountDesigns(app, { env, isSameOrigin, resolveAsset });
-  // Each deck's Export page and routes (export-routes.js).
+  // Exporting from the deck view, and an old Export page link (export-routes.js).
   mountDeckExport(app, { resolveDeck: (id) => findDeck(id, stateDir, env), isSameOrigin });
 
   // The nav's Edit page: build the review file and open the deck's review session. Opening is the
@@ -291,6 +292,9 @@ export function mountLibrary(
       registerDeckForFile(review, stateDir);
       const session = await openSession(review);
       const url = new URL(session.url);
+      // An export link (`?export=`, export-routes.js) opens the deck's export panel there.
+      const wanted = String(req.query.export ?? "");
+      if (/^[a-z]{1,12}$/.test(wanted)) url.searchParams.set("export", wanted);
       // Stay on the address the browser used (loopback or the tailnet name).
       res.redirect(303, `${url.pathname}${url.search}`);
     } catch (error) {

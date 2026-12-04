@@ -17,3 +17,7 @@ CLAUDE.md
 slides/test/fixtures/tellr-export/
 # A sample deck as slidewright writes it; the example README explains how to rebuild it.
 **/examples/
+
+# A layer's hosted review build and bundle deployment state (gitignored inside the layer).
+*/hosted-review/build/
+*/hosted-review/.*/

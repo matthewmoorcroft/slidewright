@@ -9,5 +9,13 @@
     "strict": false,
     "skipLibCheck": true
   },
-  "include": ["bin/**/*.js", "src/**/*.js", "test/**/*.js", "slides/**/*.js", "*/test/**/*.js", "*/scripts/**/*.js"]
+  "include": [
+    "bin/**/*.js",
+    "src/**/*.js",
+    "test/**/*.js",
+    "slides/**/*.js",
+    "*/test/**/*.js",
+    "*/scripts/**/*.js",
+    "*/hosted-review/*.js"
+  ]
 }

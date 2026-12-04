@@ -349,6 +349,98 @@ test(
   },
 );
 
+function motionDeck(t) {
+  const dir = mkdtempSync(path.join(tmpdir(), "deck-export-native-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const deckDir = path.join(dir, "deck");
+  runNew([deckDir, "--title", "Motion deck", "--design", "neutral"]);
+  const card = (left, top, text, attrs) =>
+    `<div ${attrs} style="position:absolute;left:${left}px;top:${top}px;width:280px;height:110px;background:#E8EEF2;padding:12px;font-size:24px">${text}</div>`;
+  writeFileSync(
+    path.join(deckDir, "deck.html"),
+    deckHtml().replace(
+      /<body class="deck">[\s\S]*<\/body>/,
+      `<body class="deck">
+<div class="slide" id="slide-1"><h1>Build</h1>${card(96, 220, "Rises", 'data-step="1"')}${card(420, 220, "Fades", 'data-step="1" data-effect="fade"')}${card(744, 220, "Grows", 'data-step="2" data-effect="grow"')}${card(96, 420, "Slides", 'data-step="2" data-effect="slide-out"')}${card(420, 420, "Leaves", 'data-step-out="2" data-effect="fade"')}
+<aside class="speaker-notes"><p>Build notes.</p></aside></div>
+<div class="slide" id="slide-2"><h1>Draw</h1>${card(96, 300, "Drawn", 'data-step="1" data-effect="draw"')}</div>
+<div class="slide" id="slide-3"><h1>Scene</h1>${card(96, 300, "Moves", 'class="moves"')}${card(96, 500, "Arrives", 'data-step="1"')}</div>
+<style>#slide-3[data-before~="1"] .moves { left: 600px !important; }</style>
+<div class="slide" id="slide-4" data-play="cycle"><h1>Loop</h1>${card(96, 300, "Tick", 'data-step="1"')}</div>
+<div class="slide" id="slide-5" data-skip><h1>Backup</h1>${card(96, 300, "Later", 'data-step="1" data-effect="draw"')}</div>
+</body>`,
+    ),
+  );
+  return deckDir;
+}
+
+test(
+  "PPTX animates by default: native click builds on editable shapes, a GIF only for motion with no native form",
+  { skip: !runBrowserE2e, timeout: 300_000 },
+  async (t) => {
+    const deckDir = motionDeck(t);
+    const result = await exportDeck(deckDir, { format: "pptx" });
+    assert.equal(result.animations, "native");
+    assert.deepEqual(result.native_slides, [
+      { slide: 1, clicks: 2, effects: ["Float In", "Fade", "Zoom", "Fade out", "Fly In from right"] },
+      { slide: 2, clicks: 1, effects: ["Wipe from left"] },
+      { slide: 5, clicks: 1, effects: ["Wipe from left"] },
+    ]);
+    assert.deepEqual(
+      result.gif_slides.map((entry) => entry.slide),
+      [3, 4],
+    );
+    assert.match(result.gif_slides[0].reason, /changes at step 1 beyond parts arriving and leaving/);
+    assert.match(result.gif_slides[1].reason, /cycle/);
+    assert.equal(result.editable_slides, 3);
+    assert.equal(result.speaker_notes, 1);
+    const files = new Map(readZip(readFileSync(result.file)).map((entry) => [entry.name, entry.data]));
+    const text = (name) => files.get(name)?.toString("utf8") ?? "";
+    const slide1 = text("ppt/slides/slide1.xml");
+    assert.match(slide1, /<a:t>Rises<\/a:t>/, "the slide stays editable");
+    assert.match(slide1, /<a:t>Leaves<\/a:t>/, "a part that leaves is on the slide until it does");
+    assert.equal((slide1.match(/<p:cond delay="indefinite"\/>/g) ?? []).length, 2, "one click per step");
+    assert.match(slide1, /presetID="42" presetClass="entr"/);
+    assert.match(slide1, /presetID="10" presetClass="exit"/);
+    const ids = new Set([...slide1.matchAll(/<p:cNvPr id="(\d+)"/g)].map((m) => m[1]));
+    for (const [, spid] of slide1.matchAll(/spid="(\d+)"/g)) assert.ok(ids.has(spid));
+    assert.match(text("ppt/slides/slide2.xml"), /filter="wipe\(right\)"/);
+    for (const n of [3, 4]) {
+      assert.match(text(`ppt/slides/_rels/slide${n}.xml.rels`), /\.gif"/, `slide ${n} is its GIF`);
+      assert.doesNotMatch(text(`ppt/slides/slide${n}.xml`), /<p:timing/);
+    }
+    assert.match(listSnapshots(deckDir).notes[0].summary, /slides 1, 2, 5 with native builds; slides 3, 4 as GIFs/);
+
+    // Google Slides has no Wipe: there a drawn part makes its slide a GIF, and a skipped slide
+    // stays editable and finished instead.
+    const google = await exportDeck(deckDir, { format: "gslides", upload: false });
+    assert.deepEqual(google.native_slides, [
+      { slide: 1, clicks: 2, effects: ["Fade", "Zoom", "Fade out", "Fly In from right"] },
+    ]);
+    assert.deepEqual(
+      google.gif_slides.map((entry) => [entry.slide, entry.reason.startsWith("Google Slides has no native")]),
+      [
+        [2, true],
+        [3, false],
+        [4, false],
+      ],
+    );
+    assert.deepEqual(
+      google.finished_slides.map((entry) => entry.slide),
+      [5],
+    );
+    assert.match(google.finished_slides[0].reason, /^skipped, so kept editable/);
+    const googleSlide1 = readZip(readFileSync(google.file)).find((entry) => entry.name === "ppt/slides/slide1.xml");
+    assert.doesNotMatch(String(googleSlide1?.data), /presetID="42"/, "Google turns Float into Fade, so it gets Fade");
+
+    // No animations: every slide finished and editable, as before.
+    const still = await exportDeck(deckDir, { format: "pptx", still: true });
+    assert.equal(still.animations, "none");
+    assert.equal(still.editable_slides, 5);
+    assert.ok(![...readZip(readFileSync(still.file))].some((entry) => /<p:timing/.test(entry.data.toString("utf8"))));
+  },
+);
+
 test(
   "Google Slides: a Google-tuned .pptx uploaded as a new private copy, recorded with the deck version it came from",
   { skip: !runBrowserE2e, timeout: 180_000 },

@@ -102,7 +102,7 @@ export function deckNavContext(file) {
  * The start of the shared top bar: brand, nav, deck title and the deck's design pack. Pages put
  * their own controls after it inside the same `<div class="bar">`.
  * @param {{
- *   active: "library" | "designs" | "edit" | "present" | "history" | "export",
+ *   active: "library" | "designs" | "edit" | "present" | "history",
  *   deck?: { id: string, title: string, design?: { id: string, title: string, href: string } | null } | null,
  * }} options
  */

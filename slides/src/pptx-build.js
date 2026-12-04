@@ -186,19 +186,27 @@ function textBox(item, width) {
   return position({ x, y: item.y, w, h: item.h });
 }
 
+/** Whether a record item arrives or leaves with a step (pptx-extract.js's `build`). */
+function isBuilt(item) {
+  return Boolean(item.build && (item.build.at > 0 || item.build.out !== null));
+}
+
 /**
  * Add one slide of native objects.
  * @param {any} pptx
  * @param {Record<string, any>} record from `extractSlide`
  * @param {Map<string, { png: Buffer, rect: { x: number, y: number, w: number, h: number } }>} photos by token
- * @param {{ hidden?: boolean, background?: Buffer | null, target?: "powerpoint" | "google" }} [options]
- *   `target` is the app the file is for: line spacing differs (`GOOGLE_SINGLE_LINE`)
+ * @param {{ hidden?: boolean, background?: Buffer | null, target?: "powerpoint" | "google",
+ *   builds?: Array<Record<string, any>> | null }} [options]
+ *   `target` is the app the file is for: line spacing differs (`GOOGLE_SINGLE_LINE`). With
+ *   `builds`, each part that arrives or leaves with a step is named "Build <n>" and listed there
+ *   with its step, for pptx-animate.js to animate
  */
 export function addNativeSlide(
   pptx,
   record,
   photos,
-  { hidden = false, background = null, target = "powerpoint" } = {},
+  { hidden = false, background = null, target = "powerpoint", builds = null } = {},
 ) {
   const slide = pptx.addSlide();
   if (hidden) slide.hidden = true;
@@ -210,6 +218,13 @@ export function addNativeSlide(
     };
   } else slide.background = { color: "FFFFFF" };
   const width = record.width || SLIDE_WIDTH;
+  // The name a built part carries, so its shape id can be found in the written slide.
+  const nameOf = (item) => {
+    if (!builds || !isBuilt(item)) return {};
+    const n = builds.length + 1;
+    builds.push({ n, ...item.build });
+    return { objectName: `Build ${n}` };
+  };
   for (const item of record.items) {
     if (item.type === "shape") {
       /** @type {Record<string, any>} */
@@ -241,7 +256,7 @@ export function addNativeSlide(
       }
       slide.addShape(
         circle ? pptx.ShapeType.ellipse : item.radius > 0.5 ? pptx.ShapeType.roundRect : pptx.ShapeType.rect,
-        options,
+        { ...options, ...nameOf(item) },
       );
     } else if (item.type === "text") {
       const inset = item.inset ?? NO_INSET;
@@ -255,6 +270,7 @@ export function addNativeSlide(
         isTextBox: true,
         paraSpaceBefore: 0,
         paraSpaceAfter: 0,
+        ...nameOf(item),
       });
     } else if (item.type === "image") {
       const data = imageData(item.src);
@@ -263,11 +279,12 @@ export function addNativeSlide(
           data,
           ...position(item),
           ...(item.alpha < 0.99 ? { transparency: transparency(item.alpha) } : {}),
+          ...nameOf(item),
         });
       }
     } else if (item.type === "raster") {
       const photo = photos.get(item.token);
-      if (photo) slide.addImage({ data: pngData(photo.png), ...position(photo.rect) });
+      if (photo) slide.addImage({ data: pngData(photo.png), ...position(photo.rect), ...nameOf(item) });
     }
   }
   if (record.notes) slide.addNotes(record.notes);

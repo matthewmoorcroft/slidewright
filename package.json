@@ -30,7 +30,7 @@
     "install-cli": "node scripts/build.js && node scripts/install-cli.js",
     "check": "npm run build && npm run lint && npm run format:check && npm run typecheck && npm test && node scripts/build-skill.js --check && node scripts/build-plugin.js --check && node scripts/build-designs.js --check && node scripts/check-core.js",
     "start": "node dist/cli.mjs",
-    "lint": "eslint --no-error-on-unmatched-pattern bin src test scripts slides '*/test' '*/scripts'",
+    "lint": "eslint --no-error-on-unmatched-pattern bin src test scripts slides '*/test' '*/scripts' '*/hosted-review'",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "prepack": "npm run build",

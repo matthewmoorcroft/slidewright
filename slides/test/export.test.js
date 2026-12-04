@@ -14,7 +14,7 @@ import { VERSION } from "../../src/cli.js";
 import { serve } from "../../src/server.js";
 import { exportFileName, defaultExportPath, runExport } from "../src/export.js";
 import { sharpShadow } from "../src/export-render.js";
-import { createExportHtml, exportMenuHtml, mountDeckExport } from "../src/export-routes.js";
+import { exportMenuHtml, mountDeckExport } from "../src/export-routes.js";
 import { addDeck, deckId } from "../src/library.js";
 import { steppedSlides } from "../src/motion.js";
 import {
@@ -310,7 +310,18 @@ test("deck export --gif takes a slide number, and --animated is PowerPoint and G
   await assert.rejects(runExport(["deck", "--gif", "2", "--pdf"]), /Pick one of --pdf, --pptx, --gslides or --gif/);
   await assert.rejects(runExport(["deck", "--gif", "2", "--steps"]), /--steps applies to --pdf, --pptx and --gslides/);
   await assert.rejects(runExport(["deck", "--pdf", "--animated"]), /--animated applies to --pptx and --gslides only/);
-  await assert.rejects(runExport(["deck", "--pptx", "--animated", "--steps"]), /--steps or --animated, not both/);
+  await assert.rejects(
+    runExport(["deck", "--pptx", "--animated", "--steps"]),
+    /one of --steps, --animated or --no-animations/,
+  );
+  await assert.rejects(
+    runExport(["deck", "--pdf", "--no-animations"]),
+    /--no-animations applies to --pptx and --gslides only/,
+  );
+  await assert.rejects(
+    runExport(["deck", "--pptx", "--no-animations", "--steps"]),
+    /one of --steps, --animated or --no-animations/,
+  );
 });
 
 test("a GIF's default file names its slide", async (t) => {
@@ -352,15 +363,20 @@ test("the export route passes steps on, and refuses a steps value that is not tr
   assert.equal((await post({ format: "gif", slide: "2" })).status, 400);
   assert.equal((await post({ format: "pdf", animated: true })).status, 400, "a PDF cannot move");
   assert.equal((await post({ format: "pptx", animated: true, steps: true })).status, 400);
+  assert.equal((await post({ format: "pptx", still: true })).status, 200, "no animations");
+  assert.equal((await post({ format: "pdf", still: true })).status, 400, "a PDF never moves");
+  assert.equal((await post({ format: "pptx", still: true, steps: true })).status, 400);
+  assert.equal((await post({ format: "pptx", still: "no" })).status, 400);
   assert.deepEqual(calls, [
-    { format: "pdf", steps: true, animated: false },
-    { format: "pptx", steps: false, animated: false },
-    { format: "gslides", steps: false, animated: true },
+    { format: "pdf", steps: true, animated: false, still: false },
+    { format: "pptx", steps: false, animated: false, still: false },
+    { format: "gslides", steps: false, animated: true, still: false },
     { format: "gif", slide: 2 },
+    { format: "pptx", steps: false, animated: false, still: true },
   ]);
 });
 
-test("the Export page offers steps only for a deck with step builds", async (t) => {
+test("the export panel offers steps only for a deck with step builds", async (t) => {
   const { base, deckDir, id } = await startServer(t);
   assert.equal((await fetch(`${base}/api/deck-export/${id}`).then((r) => r.json())).stepped_slides, 0);
   const html = readFileSync(path.join(deckDir, "deck.html"), "utf8");
@@ -370,8 +386,9 @@ test("the Export page offers steps only for a deck with step builds", async (t) 
   );
   assert.equal((await fetch(`${base}/api/deck-export/${id}`).then((r) => r.json())).stepped_slides, 1);
   const script = await fetch(`${base}/deck-export.js`).then((r) => r.text());
-  assert.match(script, /One page or slide per step/);
-  assert.match(script, /Record a slide as a GIF/);
+  assert.match(script, /Steps as slides: one slide or page per step/);
+  assert.match(script, /No animations: every slide finished and editable/);
+  assert.match(script, /Record one slide as a GIF/);
   const state = await fetch(`${base}/api/deck-export/${id}`).then((r) => r.json());
   assert.deepEqual(state.moving_slides, [state.slides]);
   // A GIF downloads by its slide, from the slide's own default path only.
@@ -386,20 +403,20 @@ test("the Export page offers steps only for a deck with step builds", async (t) 
   assert.equal(await download.text(), "GIF89a test");
 });
 
-test("the Export menu links every format to the Export page, and the page names no Lavish", () => {
-  const menu = exportMenuHtml({ id: "0123456789abcdef" }, { newTab: true });
+test("the Export menu opens the export panel on the page, and names no Lavish", () => {
+  const menu = exportMenuHtml({ id: "0123456789abcdef", title: "A <deck>" });
   for (const format of ["pdf", "pptx", "gslides"]) {
     assert.match(
       menu,
-      new RegExp(`href="/deck/0123456789abcdef/export\\?format=${format}" target="_blank" rel="noopener"`),
+      new RegExp(`href="/deck/0123456789abcdef/edit\\?export=${format}" data-export-format="${format}"`),
     );
   }
+  assert.match(menu, /data-deck-id="0123456789abcdef" data-deck-title="A &lt;deck&gt;"/);
+  assert.match(menu, /href="\/deck\/0123456789abcdef\/edit\?export=all" data-export-open/);
+  assert.match(menu, /<script src="\/deck-export\.js" defer><\/script>/);
+  assert.doesNotMatch(menu, /target=|\/export\?format=/, "nothing opens another page");
   assert.match(menu, /Google Slides/);
-  assert.doesNotMatch(exportMenuHtml({ id: "0123456789abcdef" }), /target=/);
-  const page = createExportHtml({ id: "0123456789abcdef", title: "A <deck>" });
-  assert.match(page, /Export · A &lt;deck&gt;/);
-  assert.match(page, /src="\/deck-export\.js"/);
-  assert.doesNotMatch(page, /Lavish/);
+  assert.doesNotMatch(menu, /Lavish/);
 });
 
 async function startServer(t) {
@@ -422,16 +439,17 @@ async function startServer(t) {
   return { deckDir, base: `http://127.0.0.1:${server.port}`, id: deckId(deckDir) };
 }
 
-test("the Export page, the export route's guards and the download", async (t) => {
+test("an old Export page link lands on the deck view, the export route's guards and the download", async (t) => {
   const { base, deckDir, id } = await startServer(t);
-  const page = await fetch(`${base}/deck/${id}/export`);
-  assert.equal(page.status, 200);
-  assert.equal(page.headers.get("x-frame-options"), "DENY");
-  const html = await page.text();
-  assert.match(html, /class="app-deck-title"[^>]*>Routes deck</);
-  assert.doesNotMatch(html, /aria-current="page"/, "Export is not one of the nav's pages");
+  // The Export page is gone: its links land on the Edit page with the panel open, starting nothing.
+  const old = await fetch(`${base}/deck/${id}/export?format=gslides`, { redirect: "manual" });
+  assert.equal(old.status, 303);
+  assert.equal(old.headers.get("location"), `/deck/${id}/edit?export=gslides`);
+  const plain = await fetch(`${base}/deck/${id}/export?format=<x>`, { redirect: "manual" });
+  assert.equal(plain.headers.get("location"), `/deck/${id}/edit?export=all`);
   const script = await fetch(`${base}/deck-export.js`).then((r) => r.text());
-  assert.match(script, /deckExportPage/);
+  assert.match(script, /deckExportClient/);
+  assert.match(script, /the HTML deck is the source of truth/);
   assert.doesNotMatch(script, /Lavish/);
   assert.equal((await fetch(`${base}/deck/0123456789abcdef/export`, { redirect: "manual" })).status, 303);
 
@@ -450,21 +468,6 @@ test("the Export page, the export route's guards and the download", async (t) =>
   assert.deepEqual(state.files, {});
   assert.deepEqual(state.recent, []);
   assert.equal(state.google, null);
-
-  // ?format=gslides uploads to Google, so only this app or the address bar may start it from a link.
-  const config = async (site) => {
-    const text = await fetch(`${base}/deck/${id}/export?format=gslides`, {
-      headers: site ? { "sec-fetch-site": site } : {},
-    }).then((r) => r.text());
-    return JSON.parse(
-      /<script id="deck-export-config" type="application\/json">(.*?)<\/script>/s.exec(text)?.[1] ?? "{}",
-    );
-  };
-  assert.equal((await config("same-origin")).uploadFromLink, true);
-  assert.equal((await config("none")).uploadFromLink, true);
-  assert.equal((await config("cross-site")).uploadFromLink, false);
-  assert.equal((await config("same-site")).uploadFromLink, false);
-  assert.match((await config("same-origin")).derivedCopy, /the HTML deck is the source of truth/);
 
   // The last Google copy and its link come from the history; only a Google https link is linked.
   recordNote(deckDir, {
@@ -516,6 +519,13 @@ test("the Edit page's top bar carries the deck's Export menu", async (t) => {
   const edit = await fetch(`${base}/deck/${id}/edit`, { redirect: "manual" });
   assert.equal(edit.status, 303);
   const html = await fetch(`${base}${edit.headers.get("location")}`).then((r) => r.text());
-  assert.match(html, /<details class="export-menu" data-export-menu>/);
-  assert.match(html, new RegExp(`href="/deck/${id}/export\\?format=pptx" target="_blank"`));
+  assert.match(
+    html,
+    new RegExp(`<details class="export-menu" data-export-menu data-deck-id="${id}" data-deck-title="Routes deck">`),
+  );
+  assert.match(html, new RegExp(`href="/deck/${id}/edit\\?export=pptx" data-export-format="pptx"`));
+  assert.match(html, /<script src="\/deck-export\.js" defer><\/script>/);
+  // An export link opens the panel on the Edit page it lands on.
+  const withPanel = await fetch(`${base}/deck/${id}/edit?export=pptx`, { redirect: "manual" });
+  assert.match(String(withPanel.headers.get("location")), /^\/session\/[0-9a-f]+\?(?:.*&)?export=pptx$/);
 });

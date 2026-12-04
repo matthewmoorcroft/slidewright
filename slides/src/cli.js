@@ -7,6 +7,8 @@ import {
   DEFAULT_DECKS_DIR,
   DEFAULT_PORT,
   DESIGNS_DIR_ENV,
+  HOSTED_TOKEN_COMMAND_ENV,
+  HOSTED_URL_ENV,
   PORT_ENV,
   PRESENT_WINDOW_ENV,
   STATE_DIR_ENV,
@@ -78,6 +80,7 @@ const SUBCOMMANDS = {
   restore: async (args) => (await history()).runRestore(args),
   diff: async (args) => (await history()).runDiff(args),
   export: async (args) => (await import("./export.js")).runExport(args),
+  hosted: async (args) => (await import("./hosted/publish.js")).runHosted(args),
   "import-tellr": async (args) => {
     const result = await (await import("./import-tellr.js")).runImportTellr(args);
     return registered(result, result.deck_html);
@@ -269,10 +272,12 @@ Present:
                                    after editing deck.html; deck.html is never changed.
                                    Slides marked data-skip are stepped over. In the app, the
                                    nav's Present page presents deck.html directly (no rebuild)
-  present-window [app|tab]         Show or set how the app presents: app (default) opens its own
-                                   window with no address bar or tabs (Chrome, Chromium or Edge,
-                                   in a browser profile of its own); tab opens a browser tab. The
-                                   first key or click goes fullscreen. $${PRESENT_WINDOW_ENV} wins
+  present-window [tab|app]         Show or set how the app presents: tab (default) presents in the
+                                   same tab, Esc comes back, and hovering Present offers "Present
+                                   on another screen"; app opens a window with no address bar or
+                                   tabs (Chrome, Chromium or Edge, in a browser profile of its
+                                   own). The first key or click goes fullscreen.
+                                   $${PRESENT_WINDOW_ENV} wins over the saved setting
 
 Export and import (the app's Export menu on Edit and each library card does the same):
   export <deck> --pdf [--out file.pdf]
@@ -284,11 +289,13 @@ Export and import (the app's Export menu on Edit and each library card does the 
                                    A slide too complex to map is one picture, and the result lists
                                    which (--images: every slide a picture). Google Slides opens it:
                                    upload it to Google Drive, then Open with Google Slides
-                                   --steps (any format): a stepped slide becomes a page or slide
-                                   per step, then the finished slide; without it, each exports
-                                   finished, and a slide that cycles always does. --animated
-                                   (.pptx and Google Slides): each slide that moves is its GIF,
-                                   which plays in a slide show but is not editable
+                                   A slide that builds plays its steps as native animations,
+                                   one click per step, and stays editable; a slide whose motion
+                                   has no native form (a scene, a morph, a cycle, a spotlight) is
+                                   its GIF, and the result lists which went which way and why.
+                                   --no-animations: every slide finished. --steps (any format):
+                                   a stepped slide becomes a page or slide per step, then the
+                                   finished slide. --animated: every slide that moves is its GIF
   export <deck> --gif <slide> [--out file.gif]
                                    The slide's motion as a looping GIF, played as Present plays
                                    it; it opens and ends on the finished slide
@@ -307,6 +314,24 @@ Export and import (the app's Export menu on Edit and each library card does the 
                                    data-skip. Charts, SmartArt, drawn shapes, video and animations
                                    do not carry over: the result and import-report.md list them per
                                    slide, with their text, to rebuild in the first round
+
+Hosted review (a hosting app holds a published copy; the deck's source stays here):
+  hosted publish <deck> [--url <app>] [--grant <person>=view|edit|manage,…] [--id <id>] [--title "T"]
+                                   Upload the built deck (deck.html, deck.json, theme/ and its
+                                   files; never snapshots, rounds, exports, slides/ or materials/)
+                                   as a new version, with your own token from
+                                   ${HOSTED_TOKEN_COMMAND_ENV}. The first publish makes you the
+                                   owner; later ones need edit, and --grant needs manage. Reviewers'
+                                   agents read it through the app's MCP door at <app>/mcp
+  hosted decks [--url <app>]       List the hosted decks you can see and your access to each.
+                                   --url defaults to ${HOSTED_URL_ENV}
+  Reviewers' agents comment through the app's MCP tools (add_comment, reply). The owner's loop,
+  in your own agent connected to the same app:
+    1. list_comments (open ones). A comment marked flagged was made on a slide since deleted or
+       changed, so check it against the slide as it is now
+    2. apply each one to the local deck with the commands above (apply, apply-ops, check)
+    3. \`hosted publish\` the new version. Every comment is kept across versions, never deleted
+    4. resolve_comment each one you dealt with, with a short note (reopen_comment undoes it)
 
 History (snapshots/ in the deck folder: full copies, never deleted, indexed in INDEX.md):
   snapshot <deck> [--label "sent to the customer"]
