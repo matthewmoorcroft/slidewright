@@ -33,6 +33,7 @@ const deckFiles = (html = SAMPLE) => [
   { path: "theme/font.woff2", bytes: Buffer.from("wOF2") },
 ];
 
+/** @param {{ groupsFor?: (caller: any, headers: any) => string[] }} [options] */
 async function fixture({ groupsFor } = {}) {
   const store = createDeckStore(memoryFiles(), { now: () => new Date("2026-12-14T09:00:00Z") });
   await store.publish({
@@ -491,7 +492,7 @@ test("access that comes from a group or from opening the deck to the app reaches
     caller: OWNER,
     id: GROUP_DECK,
     files: deckFiles(),
-    grants: [{ principal: "reviewers", kind: "group", level: "CAN_VIEW" }],
+    grants: /** @type {any} */ ([{ principal: "reviewers", kind: "group", level: "CAN_VIEW" }]),
   });
   const asGroupMember = await get(handle, VIEWER, `/deck/${GROUP_DECK}`);
   assert.equal(asGroupMember.status, 200);
