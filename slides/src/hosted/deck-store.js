@@ -91,6 +91,15 @@ function assertDeckId(id) {
   return String(id);
 }
 
+/** The grants after adding some and taking some away, refused when the deck would hold too many. */
+function boundedGrants(owner, current, added) {
+  const merged = mergeGrants(owner, current, added);
+  if (merged.length > ACCESS_LIMITS.maxGrants) {
+    throw new AxiError(`A deck has at most ${ACCESS_LIMITS.maxGrants} grants`, "VALIDATION_ERROR");
+  }
+  return merged;
+}
+
 function isRemovedRecord(bytes) {
   try {
     return Boolean(JSON.parse(bytes.toString("utf8"))?.removed_at);
@@ -304,14 +313,16 @@ export function createDeckStore(files, { now = () => new Date(), maxEvents = COM
         const slides = readPublishedSlides(html);
         if (!slides.length) throw new AxiError("The deck has no slides", "VALIDATION_ERROR");
 
+        const owner = existing?.owner ?? principalKey(caller.principal);
+        // Checked before anything is written, so a refused publish leaves no version behind.
+        const nextGrants = boundedGrants(owner, existing?.grants, grants);
         const version = (existing?.versions.at(-1)?.version ?? 0) + 1;
         for (const file of published) await files.write(`decks/${deckId}/v${version}/${file.path}`, file.bytes);
-        const owner = existing?.owner ?? principalKey(caller.principal);
         const meta = {
           id: deckId,
           title: String(title || publishedDeckTitle(html, slides)).slice(0, 200),
           owner,
-          grants: mergeGrants(owner, existing?.grants, grants),
+          grants: nextGrants,
           ...(existing?.open_to_app ? { open_to_app: existing.open_to_app } : {}),
           versions: [
             ...(existing?.versions ?? []),
@@ -358,10 +369,7 @@ export function createDeckStore(files, { now = () => new Date(), maxEvents = COM
           }
         }
         const taken = withoutGrants(entry.meta.grants, revoke);
-        const next = mergeGrants(owner, taken.grants, grants);
-        if (next.length > ACCESS_LIMITS.maxGrants) {
-          throw new AxiError(`A deck has at most ${ACCESS_LIMITS.maxGrants} grants`, "VALIDATION_ERROR");
-        }
+        const next = boundedGrants(owner, taken.grants, grants);
         const meta = { ...entry.meta, grants: next };
         if (open !== undefined) {
           if (open) meta.open_to_app = open;

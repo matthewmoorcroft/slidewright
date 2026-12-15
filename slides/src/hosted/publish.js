@@ -215,8 +215,9 @@ export async function runHosted(args, { fetchImpl = fetch, run = spawnSync } = {
       action === "share"
         ? { grants: grantList(flags.grant).map(parseGrant) }
         : {
+            // Without --id the first positional is the deck; with it, every positional is a person or group.
             revoke: positional
-              .slice(1)
+              .slice(flags.id ? 0 : 1)
               .flatMap((item) => grantList(item))
               .map(parsePrincipal),
           };

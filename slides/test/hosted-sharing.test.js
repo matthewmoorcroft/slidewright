@@ -359,12 +359,35 @@ test("the owner's access cannot be changed, and a change must name something", a
   );
 });
 
-test("a deck holds a bounded number of grants", async () => {
-  const { store } = await app();
+test("a deck holds a bounded number of grants, however they arrive", async () => {
+  const { store, files } = await app();
   const many = Array.from({ length: 200 }, (_, i) => ({ principal: `p${i}@example.com`, level: "CAN_VIEW" }));
   await assert.rejects(store.changeAccess({ caller: who("owner"), deck: DECK, grants: many }), /at most 200 grants/);
   const fewer = many.slice(0, 190);
   await store.changeAccess({ caller: who("owner"), deck: DECK, grants: fewer });
+
+  // A publish carries grants too, for a new deck and for a manager's new version, and obeys the same limit.
+  const versionsBefore = store.access(who("owner"), DECK).access.length;
+  await assert.rejects(
+    store.publish({ caller: who("owner"), id: DECK, files: deckFiles(), grants: many.slice(190) }),
+    /at most 200 grants/,
+  );
+  await assert.rejects(
+    store.publish({
+      caller: who("stranger"),
+      id: "crowded",
+      files: deckFiles(),
+      grants: [...many, ...many.map((g) => ({ ...g, kind: "group" }))],
+    }),
+    /at most 200 grants/,
+  );
+  assert.equal(store.access(who("owner"), DECK).access.length, versionsBefore, "a refused publish changed nothing");
+  assert.equal(store.visibleDecks(who("stranger")).length, 0, "and created nothing");
+  assert.equal(
+    [...files.files.keys()].some((key) => key.startsWith("decks/crowded/") || key.startsWith(`decks/${DECK}/v2/`)),
+    false,
+    "and left no version behind",
+  );
 });
 
 test("a failed write leaves the old access in force, in memory and in storage", async () => {
@@ -645,11 +668,17 @@ test("deck hosted who, share, unshare and remove send the right calls", async (t
     revoke: [{ principal: "a@example.com" }, { principal: "reviewers", kind: "group" }, { principal: "b@example.com" }],
   });
 
+  // With --id the deck is named by it, so every positional is someone to take away.
+  await cli(["unshare", "--id", "chosen", "a@example.com", "group:Reviewers"]);
+  assert.match(calls.at(-1).url, /\/api\/decks\/chosen\/access$/);
+  assert.deepEqual(calls.at(-1).body, {
+    revoke: [{ principal: "a@example.com" }, { principal: "reviewers", kind: "group" }],
+  });
   // A deck that is no longer on this computer is named by its hosted id.
   await cli(["who", "old-deck-12345678"]);
-  assert.match(calls[4].url, /\/api\/decks\/old-deck-12345678\/access$/);
+  assert.match(calls[5].url, /\/api\/decks\/old-deck-12345678\/access$/);
   await cli(["who", dir, "--id", "chosen"]);
-  assert.match(calls[5].url, /\/api\/decks\/chosen\/access$/);
+  assert.match(calls[6].url, /\/api\/decks\/chosen\/access$/);
 
   const before = calls.length;
   await assert.rejects(cli(["remove", dir]), /deletes every version and every comment/);
