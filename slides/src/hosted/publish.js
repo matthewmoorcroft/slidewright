@@ -1,6 +1,7 @@
-// `deck hosted`: publish a deck to a hosting app for review, and list the decks there. The deck's
-// source stays here; a publish uploads a copy of the built deck (deck.html, deck.json, theme/ and
-// the files its slides use) as a new version, over HTTPS, with the publisher's own bearer token.
+// `deck hosted`: publish a deck to a hosting app for review, list the decks there, and share,
+// unshare, show who has access to, or remove one. The deck's source stays here; a publish uploads a
+// copy of the built deck (deck.html, deck.json, theme/ and the files its slides use) as a new
+// version, over HTTPS, with the publisher's own bearer token.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
@@ -12,8 +13,8 @@ import { parseArgs } from "../args.js";
 import { DECK_HTML, EXPORTS_DIR, ROUNDS_DIR, SNAPSHOTS_DIR } from "../deck-config.js";
 import { DECK_COMMAND, HOSTED_TOKEN_COMMAND_ENV, HOSTED_URL_ENV } from "../identity.js";
 import { buildSplitDeck, isSplitDeck } from "../slide-files.js";
-import { PUBLISH_LIMITS } from "./deck-store.js";
-import { parseGrant } from "./permissions.js";
+import { DECK_ID_PATTERN, PUBLISH_LIMITS } from "./deck-store.js";
+import { parseGrant, parseOpenLevel, parsePrincipal } from "./permissions.js";
 
 // Never published: the deck's history, review state, exports, its per-slide source (deck.html is
 // built from it), review and present builds, and linked materials, which stay with the author.
@@ -147,10 +148,35 @@ async function call(url, pathname, token, { method = "GET", body, fetchImpl = fe
   return value;
 }
 
+/**
+ * The hosted id a command means: `--id`, else the id of the deck folder it names, else (for a
+ * command about a deck that may no longer be on this computer) the argument itself as an id.
+ */
+function hostedIdFor(positional, flags) {
+  if (flags.id) return flags.id;
+  const target = positional[0];
+  // A path that is not there is never read as "the deck in its folder": removing or sharing the
+  // wrong deck on a typo is worse than an error.
+  if (target && existsSync(path.resolve(target))) return hostedDeckId(deckDirFor(target));
+  if (target && DECK_ID_PATTERN.test(target)) return target;
+  throw new AxiError(`No deck folder or hosted deck id "${target ?? ""}"`, "NOT_FOUND", [
+    `Name the deck folder, or its hosted id from \`${DECK_COMMAND} hosted decks\``,
+  ]);
+}
+
+const grantList = (text) =>
+  (text ?? "")
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
+
 /** @param {string[]} args */
 export async function runHosted(args, { fetchImpl = fetch, run = spawnSync } = {}) {
   const [action, ...rest] = args;
-  const { positional, flags } = parseArgs(rest, { values: ["url", "id", "grant", "title", "token-command"] });
+  const { positional, flags, switches } = parseArgs(rest, {
+    values: ["url", "id", "grant", "title", "token-command", "open-to-app"],
+    booleans: ["yes"],
+  });
   const url = hostedUrl(flags.url);
   const token = () => tokenFromCommand(flags["token-command"] ?? process.env[HOSTED_TOKEN_COMMAND_ENV], { run });
   if (action === "decks") {
@@ -158,11 +184,7 @@ export async function runHosted(args, { fetchImpl = fetch, run = spawnSync } = {
   }
   if (action === "publish") {
     const deckDir = deckDirFor(positional[0]);
-    const grants = (flags.grant ?? "")
-      .split(",")
-      .map((text) => text.trim())
-      .filter(Boolean)
-      .map(parseGrant);
+    const grants = grantList(flags.grant).map(parseGrant);
     // The browser and the hosting app read deck.html, which a split deck builds first.
     if (isSplitDeck(deckDir)) buildSplitDeck(deckDir);
     const { files, skipped } = collectDeckFiles(deckDir);
@@ -183,7 +205,55 @@ export async function runHosted(args, { fetchImpl = fetch, run = spawnSync } = {
       mcp: `${url}/mcp`,
     };
   }
+  if (action === "who") {
+    const id = hostedIdFor(positional, flags);
+    return { url, ...(await call(url, `/api/decks/${encodeURIComponent(id)}/access`, token(), { fetchImpl })) };
+  }
+  if (action === "share" || action === "unshare") {
+    const id = hostedIdFor(positional, flags);
+    const body =
+      action === "share"
+        ? { grants: grantList(flags.grant).map(parseGrant) }
+        : {
+            revoke: positional
+              .slice(1)
+              .flatMap((item) => grantList(item))
+              .map(parsePrincipal),
+          };
+    if (action === "share" && flags["open-to-app"] !== undefined) {
+      body.open_to_app = parseOpenLevel(flags["open-to-app"]) ? flags["open-to-app"].toLowerCase() : "none";
+    }
+    if (action === "unshare" && !body.revoke.length) {
+      throw new AxiError("Name who to take away: a person or group:<name>", "VALIDATION_ERROR", [
+        `${DECK_COMMAND} hosted unshare <deck> colleague@example.com group:reviewers`,
+      ]);
+    }
+    if (action === "share" && !body.grants.length && body.open_to_app === undefined) {
+      throw new AxiError("Name who to share with, or open it to everyone", "VALIDATION_ERROR", [
+        `${DECK_COMMAND} hosted share <deck> --grant colleague@example.com=view,group:reviewers=edit`,
+        `${DECK_COMMAND} hosted share <deck> --open-to-app view`,
+      ]);
+    }
+    return {
+      url,
+      ...(await call(url, `/api/decks/${encodeURIComponent(id)}/access`, token(), { method: "POST", body, fetchImpl })),
+    };
+  }
+  if (action === "remove") {
+    const id = hostedIdFor(positional, flags);
+    if (!switches.yes) {
+      throw new AxiError(
+        `Removing ${id} deletes every version and every comment from the hosting app, for everyone`,
+        "VALIDATION_ERROR",
+        [`Run it again with --yes to remove it; your local deck is not touched`],
+      );
+    }
+    return {
+      url,
+      ...(await call(url, `/api/decks/${encodeURIComponent(id)}`, token(), { method: "DELETE", fetchImpl })),
+    };
+  }
   throw new AxiError(`Unknown hosted action: ${action ?? "(none)"}`, "VALIDATION_ERROR", [
-    `Run \`${DECK_COMMAND} hosted publish <deck> --url <app>\` or \`${DECK_COMMAND} hosted decks --url <app>\``,
+    `Run \`${DECK_COMMAND} hosted publish|decks|who|share|unshare|remove\`; see \`${DECK_COMMAND} --help\``,
   ]);
 }

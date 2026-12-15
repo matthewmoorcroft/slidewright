@@ -5,16 +5,22 @@
 // Trust: the caller is named by the hosting platform's proxy in request headers (which ones is
 // the platform adapter's choice). The server must listen only where that proxy is the one way in
 // (loopback behind it), because whoever can reach it directly could write those headers.
+//
+// Groups: the platform adapter's `groupsFor` hook names the groups of the person a request is from,
+// and the server asks it on every request, so a person taken out of a group (or a deck taken away
+// from one) is refused on their next request. The hook may cache for itself; this module never does.
 import http from "node:http";
 
 import { AxiError } from "axi-sdk-js";
 
 import { createMcpHandler } from "./mcp.js";
-import { levelFor, parseLevel, principalKey } from "./permissions.js";
+import { levelFor, parseAccessChange, principalKey } from "./permissions.js";
 import { PUBLISH_LIMITS, assertDeckFilePath } from "./deck-store.js";
 
 // Base64 grows a body by a third; leave room for the JSON around the files.
 export const MAX_BODY_BYTES = Math.ceil(PUBLISH_LIMITS.maxBytes * 1.4) + 64 * 1024;
+
+const MAX_GROUPS = 1000;
 
 const STATUS = { NOT_FOUND: 404, FORBIDDEN: 403, VALIDATION_ERROR: 400, AUTH_ERROR: 401, TOO_LARGE: 413 };
 
@@ -31,6 +37,21 @@ export function callerFromHeaders(headers, principalHeaders) {
     if (value) return { principal: value };
   }
   return null;
+}
+
+/** A caller's groups from the adapter's hook, as comparable names; a hook that fails names none. */
+async function groupsOf(groupsFor, caller, headers) {
+  if (!groupsFor) return [];
+  try {
+    const named = await groupsFor(caller, headers);
+    if (!Array.isArray(named)) return [];
+    const names = named.filter((name) => typeof name === "string").map(principalKey);
+    return [...new Set(names.filter(Boolean))].slice(0, MAX_GROUPS);
+  } catch (error) {
+    // Fail closed: no group grant applies, while what the person holds directly still does.
+    console.error(`[hosted] group lookup failed: ${error?.message ?? error}`);
+    return [];
+  }
 }
 
 function json(status, value, extra = {}) {
@@ -73,11 +94,12 @@ function decodeFiles(files) {
  * @param {{
  *   store: ReturnType<typeof import("./deck-store.js").createDeckStore>,
  *   identify: (headers: Record<string, any>) => { principal: string } | null,
+ *   groupsFor?: (caller: { principal: string }, headers: Record<string, any>) => string[] | Promise<string[]>,
  *   allowedOrigins?: string[],
  *   serverInfo: { name: string, version: string },
  * }} options
  */
-export function createHostedServer({ store, identify, allowedOrigins = [], serverInfo }) {
+export function createHostedServer({ store, identify, groupsFor, allowedOrigins = [], serverInfo }) {
   const mcp = createMcpHandler({ store, serverInfo });
   const origins = new Set(allowedOrigins.map((origin) => origin.replace(/\/$/, "").toLowerCase()));
 
@@ -90,8 +112,10 @@ export function createHostedServer({ store, identify, allowedOrigins = [], serve
     try {
       if (pathname === "/health" && method === "GET") return json(200, { app: serverInfo.name, ok: true });
 
-      const caller = identify(headers);
-      if (!caller) throw new AxiError("No signed-in caller on this request", "AUTH_ERROR");
+      const identified = identify(headers);
+      if (!identified) throw new AxiError("No signed-in caller on this request", "AUTH_ERROR");
+      // Groups come only from the adapter's hook, never from the identity `identify` returns.
+      const caller = { principal: identified.principal, groups: await groupsOf(groupsFor, identified, headers) };
 
       // A browser page on another site must not drive these routes with the caller's sign-in.
       // Clients that send no Origin (agents, the CLI) are not browsers and pass.
@@ -132,10 +156,9 @@ export function createHostedServer({ store, identify, allowedOrigins = [], serve
       const publish = /^\/api\/decks\/([^/]+)\/versions$/.exec(pathname);
       if (publish && method === "POST") {
         const request = parseJson(body);
-        const grants = (request.grants ?? []).map((grant) => ({
-          principal: principalKey(grant?.principal),
-          level: parseLevel(grant?.level),
-        }));
+        const { grants, revoke } = parseAccessChange({ grants: request.grants });
+        if (revoke.length)
+          throw new AxiError("A publish only adds grants; use the access route to remove one", "VALIDATION_ERROR");
         const result = await store.publish({
           caller,
           id: decodeURIComponent(publish[1]),
@@ -151,6 +174,24 @@ export function createHostedServer({ store, identify, allowedOrigins = [], serve
           owner: result.meta.owner,
           grants: result.meta.grants,
         });
+      }
+
+      const access = /^\/api\/decks\/([^/]+)\/access$/.exec(pathname);
+      if (access && method === "GET") return json(200, store.access(caller, decodeURIComponent(access[1])));
+      if (access && method === "POST") {
+        const { grants, revoke, open } = parseAccessChange(parseJson(body));
+        if (!grants.length && !revoke.length && open === undefined) {
+          throw new AxiError("Name a grant to give or take away, or open_to_app", "VALIDATION_ERROR");
+        }
+        return json(
+          200,
+          await store.changeAccess({ caller, deck: decodeURIComponent(access[1]), grants, revoke, open }),
+        );
+      }
+
+      const deck = /^\/api\/decks\/([^/]+)$/.exec(pathname);
+      if (deck && method === "DELETE") {
+        return json(200, await store.removeDeck({ caller, deck: decodeURIComponent(deck[1]) }));
       }
 
       throw new AxiError("Not found", "NOT_FOUND");

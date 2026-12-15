@@ -325,12 +325,26 @@ Hosted review (a hosting app holds a published copy; the deck's source stays her
                                    agents read it through the app's MCP door at <app>/mcp
   hosted decks [--url <app>]       List the hosted decks you can see and your access to each.
                                    --url defaults to ${HOSTED_URL_ENV}
+  hosted who <deck> [--url <app>]  Who holds what on a hosted deck: the owner, each person and
+                                   group, and whether it is open to everyone who can open the
+                                   app (needs manage). <deck> is the deck folder, or its hosted
+                                   id from \`hosted decks\`; --id names the id outright
+  hosted share <deck> [--grant <person|group:name>=view|edit|manage,…] [--open-to-app view|edit|none]
+                                   Give people or groups a level (replacing the one they had), or
+                                   open the deck to everyone who can open the app (none makes it
+                                   private again, the default; never manage). Needs manage. A group's
+                                   members come from the hosting app's own directory
+  hosted unshare <deck> <person|group:name>…
+                                   Take their access away; it ends on their next request. The
+                                   owner's access never changes. Needs manage
+  hosted remove <deck> --yes       Delete the hosted deck for good: every version and every comment
+                                   (your local deck is untouched). Needs manage
   Reviewers' agents comment through the app's MCP tools (add_comment, reply). The owner's loop,
   in your own agent connected to the same app:
     1. list_comments (open ones). A comment marked flagged was made on a slide since deleted or
        changed, so check it against the slide as it is now
     2. apply each one to the local deck with the commands above (apply, apply-ops, check)
-    3. \`hosted publish\` the new version. Every comment is kept across versions, never deleted
+    3. \`hosted publish\` the new version. Every comment is kept across versions
     4. resolve_comment each one you dealt with, with a short note (reopen_comment undoes it)
 
 History (snapshots/ in the deck folder: full copies, never deleted, indexed in INDEX.md):
