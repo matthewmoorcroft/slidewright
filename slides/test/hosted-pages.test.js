@@ -33,7 +33,7 @@ const deckFiles = (html = SAMPLE) => [
   { path: "theme/font.woff2", bytes: Buffer.from("wOF2") },
 ];
 
-async function fixture() {
+async function fixture({ groupsFor } = {}) {
   const store = createDeckStore(memoryFiles(), { now: () => new Date("2026-12-14T09:00:00Z") });
   await store.publish({
     caller: OWNER,
@@ -47,6 +47,7 @@ async function fixture() {
   const { handle } = createHostedServer({
     store,
     identify: (headers) => callerFromHeaders(headers, ["x-forwarded-email"]),
+    groupsFor,
     allowedOrigins: [ORIGIN],
     serverInfo: { name: "test-review", version: "0" },
   });
@@ -478,4 +479,41 @@ test("an address that does not decode is no such deck, not an error", async () =
   assert.equal(answer.status, 404);
   assert.match(text(answer), /No such deck/);
   assert.equal((await post(handle, VIEWER, `/deck/${DECK}/comments/%E0%A4%A/replies`, { text: "x" })).status, 404);
+});
+
+test("access that comes from a group or from opening the deck to the app reaches the pages, and ends when it is taken away", async () => {
+  const members = new Set(["viewer@example.com"]);
+  const { handle, store } = await fixture({
+    groupsFor: (caller) => (members.has(caller.principal) ? ["reviewers"] : []),
+  });
+  const GROUP_DECK = "group-deck";
+  await store.publish({
+    caller: OWNER,
+    id: GROUP_DECK,
+    files: deckFiles(),
+    grants: [{ principal: "reviewers", kind: "group", level: "CAN_VIEW" }],
+  });
+  const asGroupMember = await get(handle, VIEWER, `/deck/${GROUP_DECK}`);
+  assert.equal(asGroupMember.status, 200);
+  const sent = await post(handle, VIEWER, `/deck/${GROUP_DECK}/comments`, {
+    slide: FIRST_SLIDE,
+    version: "1",
+    text: "From the group",
+  });
+  assert.equal(sent.status, 303);
+  assert.equal((await get(handle, STRANGER, `/deck/${GROUP_DECK}`)).status, 404);
+
+  await store.changeAccess({ caller: OWNER, deck: GROUP_DECK, open: "CAN_VIEW" });
+  assert.equal((await get(handle, STRANGER, `/deck/${GROUP_DECK}`)).status, 200);
+  assert.equal((await get(handle, STRANGER, `/deck/${GROUP_DECK}/slides/1`)).status, 200);
+  await store.changeAccess({ caller: OWNER, deck: GROUP_DECK, open: null });
+  assert.equal((await get(handle, STRANGER, `/deck/${GROUP_DECK}`)).status, 404);
+
+  members.delete("viewer@example.com");
+  assert.equal(
+    (await get(handle, VIEWER, `/deck/${GROUP_DECK}`)).status,
+    404,
+    "leaving the group ends access on the next request",
+  );
+  assert.equal((await get(handle, VIEWER, `/deck/${GROUP_DECK}/files/theme/theme.css`)).status, 404);
 });
