@@ -47,7 +47,10 @@ export function normalizeRemoteUrl(url) {
   const scp = text.match(/^(?:[^@/:]+@)?([^/:]+):(?!\/)(.+)$/);
   if (scp && !text.includes("://")) text = `https://${scp[1]}/${scp[2]}`;
   text = text.replace(/^[a-z+]+:\/\/(?:[^@/]+@)?/i, "https://");
-  return text.replace(/\/+$/, "").replace(/\.git$/i, "").toLowerCase();
+  return text
+    .replace(/\/+$/, "")
+    .replace(/\.git$/i, "")
+    .toLowerCase();
 }
 
 /**
@@ -181,7 +184,10 @@ export function installHook(cwd) {
   const script = path.join(hooks, "slidewright-layer-push-guard.mjs");
   copyFileSync(fileURLToPath(import.meta.url), script);
   // The copy is .mjs so node reads it as a module whatever package.json sits above the hooks folder.
-  writeFileSync(hook, `#!/bin/sh\n# ${HOOK_MARKER}\nexec node "$(dirname "$0")/slidewright-layer-push-guard.mjs" "$@"\n`);
+  writeFileSync(
+    hook,
+    `#!/bin/sh\n# ${HOOK_MARKER}\nexec node "$(dirname "$0")/slidewright-layer-push-guard.mjs" "$@"\n`,
+  );
   chmodSync(hook, 0o755);
   return hook;
 }
