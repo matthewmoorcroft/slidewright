@@ -157,6 +157,8 @@ The core ships only `neutral`. Two optional places add more built-in (read-only)
 
 Format and rules: [designs/README.md](designs/README.md). Run `pnpm run test:core` to run the tests on a copy of the tree without any layer or local folder, and `pnpm run check:core` to check that the core tree carries no brand assets, customer names, internal links or secrets.
 
+A checkout that holds a private layer can guard its pushes: `node scripts/layer-push-guard.js --install` adds a pre-push hook, shared by every worktree of the checkout, that refuses to send any commit holding a layer folder, `designs-local/` or `examples-local/` (even one a later commit removed) to a remote not named private. Name a private remote, or a whole owner, with `git config --add slidewright.privateRemote https://github.com/<owner>/`.
+
 ## Work on slidewright
 
 Install dependencies and build once:
