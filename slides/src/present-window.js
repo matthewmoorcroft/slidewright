@@ -68,6 +68,7 @@ export function savePresentWindowMode(stateDir, mode) {
 export function findAppBrowser({ env = process.env, platform = process.platform, exists = existsSync } = {}) {
   const chosen = String(env[PRESENT_BROWSER_ENV] ?? "").trim();
   if (chosen) return exists(chosen) ? chosen : null;
+  // Each branch builds paths with its own platform's separators, so `platform` holds on any host.
   /** @type {string[]} */
   let candidates;
   if (platform === "darwin") {
@@ -76,8 +77,8 @@ export function findAppBrowser({ env = process.env, platform = process.platform,
       ["Chromium", "Chromium"],
       ["Microsoft Edge", "Microsoft Edge"],
     ];
-    candidates = ["/Applications", path.join(homedir(), "Applications")].flatMap((root) =>
-      apps.map(([app, binary]) => path.join(root, `${app}.app`, "Contents", "MacOS", binary)),
+    candidates = ["/Applications", path.posix.join(homedir(), "Applications")].flatMap((root) =>
+      apps.map(([app, binary]) => path.posix.join(root, `${app}.app`, "Contents", "MacOS", binary)),
     );
   } else if (platform === "win32") {
     const roots = [env.PROGRAMFILES, env["PROGRAMFILES(X86)"], env.LOCALAPPDATA].filter(Boolean);
@@ -87,10 +88,10 @@ export function findAppBrowser({ env = process.env, platform = process.platform,
     ]);
   } else {
     const dirs = String(env.PATH ?? "")
-      .split(path.delimiter)
+      .split(path.posix.delimiter)
       .filter(Boolean);
     const names = ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "microsoft-edge"];
-    candidates = names.flatMap((name) => dirs.map((dir) => path.join(dir, name)));
+    candidates = names.flatMap((name) => dirs.map((dir) => path.posix.join(dir, name)));
   }
   return candidates.find((file) => exists(file)) ?? null;
 }

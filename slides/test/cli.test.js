@@ -4,10 +4,11 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 
 import { normalizeArgv } from "../../src/cli.js";
 
-const CLI = new URL("../../bin/slidewright.js", import.meta.url).pathname;
+const CLI = fileURLToPath(new URL("../../bin/slidewright.js", import.meta.url));
 
 function runCli(args) {
   const stateDir = mkdtempSync(join(tmpdir(), "deck-cli-"));

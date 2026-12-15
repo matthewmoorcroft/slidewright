@@ -15,6 +15,7 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 
 import { encode } from "@toon-format/toon";
 
@@ -38,7 +39,7 @@ import {
   takeSnapshot,
 } from "../src/snapshots.js";
 
-const CLI = new URL("../../bin/slidewright.js", import.meta.url).pathname;
+const CLI = fileURLToPath(new URL("../../bin/slidewright.js", import.meta.url));
 
 function slide(n, body) {
   return `<div class="slide slide-content" id="slide-${n}" data-slide-index="${n}"><h2>${body}</h2></div>`;

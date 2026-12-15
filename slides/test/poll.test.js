@@ -7,6 +7,7 @@ import { test } from "node:test";
 import { encode } from "@toon-format/toon";
 
 import { declaredPromptCount, parsePollCapture, pendingRound, ROUNDS_DIR, runDurablePoll } from "../src/poll.js";
+import { literal } from "./fixtures/literal.js";
 
 const SLIDES = `<!doctype html><html><body class="deck">
 <div class="slide slide-content" id="slide-1" data-slide-index="1"><h2>One</h2></div>
@@ -288,7 +289,7 @@ test("a round the session ended with tells the agent to acknowledge it, so it ne
     next_step: "This was the last feedback before the user ended the session.",
   });
   const out = await runDurablePoll({ deckDir: dir, ...scriptedPoll([{ text: raw }]), ...quiet });
-  assert.match(out.next_step, new RegExp(`apply this round, then run \`[^\`]*deck poll ${dir} --ack\``));
+  assert.match(out.next_step, new RegExp(`apply this round, then run \`[^\`]*deck poll ${literal(dir)} --ack\``));
   assert.equal(pendingRound(dir)?.round, "0001", "the agent may still be applying it");
 
   const ended = encode({ session: { file: path.join(dir, "deck.review.html"), status: "ended" } });

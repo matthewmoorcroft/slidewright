@@ -55,7 +55,18 @@ function canonical(dir) {
 
 /** A deck's stable id in URLs: a hash of its canonical folder, like a session key. Not a secret. */
 export function deckId(dir) {
-  return createHash("sha256").update(canonical(dir)).digest("hex").slice(0, 16);
+  return createHash("sha256").update(nativeCanonical(dir)).digest("hex").slice(0, 16);
+}
+
+// The native realpath, as the session store resolves a reviewed file: on Windows the JS realpath
+// keeps an 8.3 short name (RUNNER~1), so a library folder and the same folder reached through its
+// review session would get two ids, and the review's nav and /present would not find the deck.
+function nativeCanonical(dir) {
+  try {
+    return realpathSync.native(path.resolve(dir));
+  } catch {
+    return path.resolve(dir);
+  }
 }
 
 export function isDeckFolder(dir) {

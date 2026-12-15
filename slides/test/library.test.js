@@ -9,6 +9,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { decode } from "@toon-format/toon";
 import { WebSocket } from "ws";
 
 import { shouldOpenLibraryAsHome, VERSION } from "../../src/cli.js";
@@ -339,7 +340,7 @@ test("deck add, list, remove and roots from the CLI", async (t) => {
   const listed = run("list");
   assert.equal(listed.status, 0, listed.stderr);
   assert.match(listed.stdout, /Mine/);
-  assert.match(listed.stdout, new RegExp(root.replaceAll("/", "\\/")));
+  assert.deepEqual(/** @type {any} */ (decode(listed.stdout)).roots, [root]);
 
   const removed = run("remove", deckDir);
   assert.equal(removed.status, 0, removed.stderr);
