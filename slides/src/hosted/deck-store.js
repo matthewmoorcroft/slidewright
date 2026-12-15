@@ -1,8 +1,11 @@
 // The hosting app's decks: published copies and who may see them, kept in a file store the app
 // alone writes. The deck's source stays with its owner; each publish adds a numbered version.
 //
-//   decks/<id>/meta.json          title, owner, grants, versions (written last, so a publish that
-//                                 fails part way leaves the previous version current)
+//   decks/<id>/meta.json          title, owner, grants, open_to_app, versions (written last, so a
+//                                 publish that fails part way leaves the previous version current).
+//                                 A removed deck's record gains removed_at before anything else is
+//                                 deleted, so a removal that fails part way still hides the deck and
+//                                 finishes the next time the app loads or the id is published again
 //   decks/<id>/v<n>/<path>        the files of version n (deck.html, deck.json, theme/, assets)
 //   decks/<id>/comments/e<n>.json one file per comment event (see comments.js), never rewritten
 //
@@ -22,16 +25,19 @@ import {
   versionSlides,
   writtenBy,
 } from "./comments.js";
-import { can, mergeGrants, principalKey } from "./permissions.js";
+import { can, describeAccess, mergeGrants, principalKey, withoutGrants } from "./permissions.js";
 import { publishedDeckTitle, readPublishedSlides } from "./published-deck.js";
 
 export const DECK_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
 export const PUBLISH_LIMITS = { maxFiles: 400, maxBytes: 24 * 1024 * 1024 };
 export const DECK_HTML_FILE = "deck.html";
+export const ACCESS_LIMITS = { maxGrants: 200 };
+const META_FILE = "meta.json";
 
 /**
- * @typedef {{ read(path: string): Promise<Buffer | null>, write(path: string, bytes: Buffer): Promise<void>, list(path: string): Promise<string[]> }} HostedFiles
- * A file store: `list` names the entries directly inside a folder (none when it is missing).
+ * @typedef {{ read(path: string): Promise<Buffer | null>, write(path: string, bytes: Buffer): Promise<void>, list(path: string): Promise<string[]>, remove(path: string): Promise<void> }} HostedFiles
+ * A file store: `list` names the entries directly inside a folder (none when it is missing), and
+ * `remove` deletes a file, or a folder with everything in it (nothing happens when it is missing).
  */
 
 /** In-memory files, for tests and for a server with nothing to keep. */
@@ -53,6 +59,9 @@ export function memoryFiles() {
         if (key.startsWith(prefix)) names.add(key.slice(prefix.length).split("/")[0]);
       }
       return [...names];
+    },
+    async remove(path) {
+      for (const key of [...files.keys()]) if (key === path || key.startsWith(`${path}/`)) files.delete(key);
     },
   };
 }
@@ -80,6 +89,23 @@ function assertDeckId(id) {
     throw new AxiError(`A deck id is 1 to 64 lowercase letters, digits and dashes, not "${id}"`, "VALIDATION_ERROR");
   }
   return String(id);
+}
+
+/** The grants after adding some and taking some away, refused when the deck would hold too many. */
+function boundedGrants(owner, current, added) {
+  const merged = mergeGrants(owner, current, added);
+  if (merged.length > ACCESS_LIMITS.maxGrants) {
+    throw new AxiError(`A deck has at most ${ACCESS_LIMITS.maxGrants} grants`, "VALIDATION_ERROR");
+  }
+  return merged;
+}
+
+function isRemovedRecord(bytes) {
+  try {
+    return Boolean(JSON.parse(bytes.toString("utf8"))?.removed_at);
+  } catch {
+    return false;
+  }
 }
 
 /** @param {HostedFiles} files */
@@ -136,6 +162,16 @@ export function createDeckStore(files, { now = () => new Date(), maxEvents = COM
     return entry;
   }
 
+  /** A deck the caller manages; one they cannot see does not exist, one they can see but not manage is refused. */
+  function managed(caller, id) {
+    const entry = decks.get(String(id ?? ""));
+    if (!entry || !can(caller, entry.meta, "read")) throw notFound();
+    if (!can(caller, entry.meta, "manage")) {
+      throw new AxiError("Changing who has access, or removing the deck, needs CAN_MANAGE on this deck", "FORBIDDEN");
+    }
+    return entry;
+  }
+
   const threadsOf = (entry) => (entry.threads ??= foldThreads(entry.events));
   const describe = (entry, thread) => describeThread(thread, entry.meta, entry.slides ?? []);
 
@@ -182,6 +218,18 @@ export function createDeckStore(files, { now = () => new Date(), maxEvents = COM
     return { slide_id: record.slide_id, slide_hash: record.hash, slide_title: title };
   }
 
+  /**
+   * Delete everything a removed deck left in storage, its record last so a failure part way is
+   * found and finished again by the record that is still there.
+   */
+  async function purge(id) {
+    const base = `decks/${id}`;
+    const names = await files.list(base);
+    for (const name of names.filter((entry) => entry !== META_FILE)) await files.remove(`${base}/${name}`);
+    await files.remove(`${base}/${META_FILE}`);
+    await files.remove(base).catch(() => {});
+  }
+
   return {
     /** Read every deck's record into memory. A record that cannot be read is skipped, not fatal. */
     async load() {
@@ -193,6 +241,10 @@ export function createDeckStore(files, { now = () => new Date(), maxEvents = COM
         try {
           const meta = JSON.parse(bytes.toString("utf8"));
           if (meta?.id !== id || !meta.versions?.length) continue;
+          if (meta.removed_at) {
+            await purge(id).catch(() => {});
+            continue;
+          }
           const { events, lastSeq } = await readEvents(id);
           decks.set(id, { meta, html: await readCurrent(meta), slides: null, events, lastSeq, threads: null });
         } catch {
@@ -229,6 +281,11 @@ export function createDeckStore(files, { now = () => new Date(), maxEvents = COM
         if (!caller?.principal) throw new AxiError("Publishing needs a signed-in caller", "AUTH_ERROR");
         const deckId = assertDeckId(id);
         const existing = decks.get(deckId)?.meta ?? null;
+        if (!existing) {
+          // A removal that failed part way leaves files behind that a new deck must never inherit.
+          const left = await files.read(`decks/${deckId}/${META_FILE}`);
+          if (left && isRemovedRecord(left)) await purge(deckId);
+        }
         if (existing && !can(caller, existing, "read")) throw notFound();
         if (existing && !can(caller, existing, "publish")) {
           throw new AxiError("Publishing a new version needs CAN_EDIT on this deck", "FORBIDDEN");
@@ -256,14 +313,17 @@ export function createDeckStore(files, { now = () => new Date(), maxEvents = COM
         const slides = readPublishedSlides(html);
         if (!slides.length) throw new AxiError("The deck has no slides", "VALIDATION_ERROR");
 
+        const owner = existing?.owner ?? principalKey(caller.principal);
+        // Checked before anything is written, so a refused publish leaves no version behind.
+        const nextGrants = boundedGrants(owner, existing?.grants, grants);
         const version = (existing?.versions.at(-1)?.version ?? 0) + 1;
         for (const file of published) await files.write(`decks/${deckId}/v${version}/${file.path}`, file.bytes);
-        const owner = existing?.owner ?? principalKey(caller.principal);
         const meta = {
           id: deckId,
           title: String(title || publishedDeckTitle(html, slides)).slice(0, 200),
           owner,
-          grants: mergeGrants(owner, existing?.grants, grants),
+          grants: nextGrants,
+          ...(existing?.open_to_app ? { open_to_app: existing.open_to_app } : {}),
           versions: [
             ...(existing?.versions ?? []),
             {
@@ -274,12 +334,74 @@ export function createDeckStore(files, { now = () => new Date(), maxEvents = COM
             },
           ],
         };
-        await files.write(`decks/${deckId}/meta.json`, Buffer.from(`${JSON.stringify(meta, null, 2)}\n`));
+        await files.write(`decks/${deckId}/${META_FILE}`, Buffer.from(`${JSON.stringify(meta, null, 2)}\n`));
         // A new version keeps every comment: only the deck's own records change.
         const entry = decks.get(deckId);
         if (entry) Object.assign(entry, { meta, html, slides });
         else decks.set(deckId, { meta, html, slides, events: [], lastSeq: 0, threads: null });
         return { meta, slides, version, created: !existing };
+      });
+    },
+
+    /**
+     * Who holds what on a deck. Needs CAN_MANAGE; a caller with no level is told there is no such deck.
+     * @param {{ principal: string, groups?: string[] } | null} caller
+     * @param {string} id
+     */
+    access(caller, id) {
+      return describeAccess(managed(caller, id).meta);
+    },
+
+    /**
+     * Change who has access in one step: add or raise grants, take grants away, and open the deck
+     * to everyone who can open the app (or close it again). The new record is written before
+     * memory changes, so a write that fails leaves the old access in force, and the next request
+     * after a change already sees it. Needs CAN_MANAGE. The owner's access is not a grant and never changes.
+     * @param {{ caller: { principal: string, groups?: string[] } | null, deck: string, grants?: { principal: string, kind?: string, level: string }[], revoke?: { principal: string, kind?: string }[], open?: string | null }} request `open` undefined leaves the setting as it is
+     */
+    changeAccess({ caller, deck, grants = [], revoke = [], open }) {
+      return serial(async () => {
+        const entry = managed(caller, deck);
+        const owner = principalKey(entry.meta.owner);
+        for (const who of [...grants, ...revoke]) {
+          if (who.kind !== "group" && principalKey(who.principal) === owner) {
+            throw new AxiError("The owner always has CAN_MANAGE; that cannot be changed", "VALIDATION_ERROR");
+          }
+        }
+        const taken = withoutGrants(entry.meta.grants, revoke);
+        const next = boundedGrants(owner, taken.grants, grants);
+        const meta = { ...entry.meta, grants: next };
+        if (open !== undefined) {
+          if (open) meta.open_to_app = open;
+          else delete meta.open_to_app;
+        }
+        await files.write(`decks/${meta.id}/${META_FILE}`, Buffer.from(`${JSON.stringify(meta, null, 2)}\n`));
+        entry.meta = meta;
+        return { ...describeAccess(meta), revoked: taken.removed, not_granted: taken.absent };
+      });
+    },
+
+    /**
+     * Remove a deck for good: its versions, its comments and its record. The record is marked
+     * removed and the deck leaves memory first, so nobody reads it from the next request on even
+     * if deleting the files fails part way (the removal then finishes on the next load). Needs CAN_MANAGE.
+     * @param {{ caller: { principal: string, groups?: string[] } | null, deck: string }} request
+     */
+    removeDeck({ caller, deck }) {
+      return serial(async () => {
+        const entry = managed(caller, deck);
+        const id = entry.meta.id;
+        await files.write(
+          `decks/${id}/${META_FILE}`,
+          Buffer.from(`${JSON.stringify({ ...entry.meta, removed_at: now().toISOString() }, null, 2)}\n`),
+        );
+        decks.delete(id);
+        // The deck is gone for every caller already; a failure here is cleanup that repeats later.
+        const cleanup = await purge(id).then(
+          () => "done",
+          () => "pending",
+        );
+        return { deck: id, removed: true, cleanup };
       });
     },
 

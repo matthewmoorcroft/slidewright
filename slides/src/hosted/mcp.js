@@ -5,7 +5,7 @@
 // Every tool reads the caller from the request (never from its arguments) and goes through the
 // deck store's permission check, so an agent sees only the decks its person may see.
 import { COMMENT_LIMITS, COMMENT_STATUSES } from "./comments.js";
-import { levelFor } from "./permissions.js";
+import { levelFor, parseAccessChange } from "./permissions.js";
 import { findPublishedSlide } from "./published-deck.js";
 
 export const MCP_PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
@@ -16,7 +16,7 @@ const INSTRUCTIONS = [
   "To review: call list_decks, then list_slides for a deck's slides, then read_slide for one slide's",
   "text and speaker notes (include_html only when you need the markup). Leave your feedback with",
   "add_comment (one slide per comment; it is signed with your name) and answer others with reply.",
-  "Comments are never deleted. list_comments shows them with a status of open or resolved; one marked",
+  "Comments are never deleted while the deck exists. list_comments shows them with a status of open or resolved; one marked",
   "flagged was made on a slide that has since been deleted or changed, so check it against the slide",
   "as it is now (anchor.state says which, and since_version when).",
   "If you are the deck's owner (CAN_EDIT or better), the loop is: list_comments for the open comments;",
@@ -24,6 +24,9 @@ const INSTRUCTIONS = [
   "deck check); run `slidewright deck hosted publish <deck>` to publish the new version; then",
   "resolve_comment each comment you dealt with, with a short note saying what you did.",
   "reopen_comment puts one back if the fix was not right.",
+  "If you manage the deck (CAN_MANAGE), who_has_access lists who holds what and share_deck gives, changes",
+  "or takes away access for people and groups, or opens the deck to everyone who can open the app;",
+  "a change applies from the very next request.",
 ].join(" ");
 
 const DECK_ARG = { type: "string", description: "The deck id from list_decks" };
@@ -128,6 +131,46 @@ export const MCP_TOOLS = [
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
   },
+  {
+    name: "who_has_access",
+    description:
+      "List who can open a deck and at what level: the owner, each person or group granted access, and whether it is open to everyone who can open the app (needs CAN_MANAGE).",
+    inputSchema: { type: "object", properties: { deck: DECK_ARG }, required: ["deck"], additionalProperties: false },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "share_deck",
+    description:
+      "Change who has access to a deck (needs CAN_MANAGE). grants gives a person or a group a level (view, edit or manage), replacing the level they had; level none takes their access away. open_to_app opens the deck to everyone who can open the app at view or edit, or none to close it again. The owner's access never changes. The change applies from the next request, and the answer lists who now has access.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        deck: DECK_ARG,
+        grants: {
+          type: "array",
+          description: "The people and groups to change",
+          items: {
+            type: "object",
+            properties: {
+              principal: { type: "string", description: "A person's e-mail address, or a group's name" },
+              kind: { type: "string", enum: ["user", "group"], description: "user (default) or group" },
+              level: { type: "string", enum: ["view", "edit", "manage", "none"] },
+            },
+            required: ["principal", "level"],
+            additionalProperties: false,
+          },
+        },
+        open_to_app: {
+          type: "string",
+          enum: ["none", "view", "edit"],
+          description: "Open the deck to everyone who can open the app, at this level (none closes it)",
+        },
+      },
+      required: ["deck"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
+  },
 ];
 
 /** @param {ReturnType<typeof import("./deck-store.js").createDeckStore>} store */
@@ -178,6 +221,14 @@ function toolHandlers(store) {
       };
       if (args.include_html === true) result.html = slide.html;
       return result;
+    },
+    who_has_access: (caller, args) => store.access(caller, args.deck),
+    share_deck(caller, args) {
+      const { grants, revoke, open } = parseAccessChange({ grants: args.grants, open_to_app: args.open_to_app });
+      if (!grants.length && !revoke.length && open === undefined) {
+        throw new Error("Name a person or group in grants, or set open_to_app");
+      }
+      return store.changeAccess({ caller, deck: args.deck, grants, revoke, open });
     },
     add_comment: (caller, args) =>
       store.addComment({ caller, deck: args.deck, slide: args.slide, text: args.text, version: args.version }),
