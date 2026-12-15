@@ -44,7 +44,7 @@ const noNetwork = async () => {
 };
 
 test("presentPathFor puts deck.present.html beside the deck", () => {
-  assert.equal(presentPathFor("/decks/talk/deck.html"), "/decks/talk/deck.present.html");
+  assert.equal(presentPathFor(join("/decks", "talk", "deck.html")), join("/decks", "talk", "deck.present.html"));
 });
 
 test("buildPresentHtml keeps every slide and its speaker notes", async () => {

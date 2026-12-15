@@ -30,6 +30,7 @@ import {
 } from "../src/new-deck.js";
 import { runDurablePoll } from "../src/poll.js";
 import { runNew } from "../src/scaffold.js";
+import { literal } from "./fixtures/literal.js";
 import { fixturePptx } from "./fixtures/pptx-fixture.js";
 
 async function scratch(t) {
@@ -164,7 +165,7 @@ test("a waiting first draft steers deck poll to generate and DRAFT, and apply DR
   });
   assert.equal(out.prompts[0].prompt, FIRST_DRAFT_REQUEST);
   assert.match(out.next_step, /waiting for its first draft/);
-  assert.match(out.next_step, new RegExp(`prompt generate ${deck} --brief ${path.join(deck, BRIEF_FILE)}`));
+  assert.match(out.next_step, new RegExp(literal(`prompt generate ${deck} --brief ${path.join(deck, BRIEF_FILE)}`)));
   assert.match(out.next_step, /apply .* --op DRAFT --from <file>/);
 
   const draft = path.join(dir, "draft.html");
@@ -399,7 +400,7 @@ test("the first review round after a PowerPoint import carries what did not carr
   const first = await poll(round("Tidy it up"));
   assert.match(first.next_step, /imported from PowerPoint and some content did not carry over/);
   assert.match(first.next_step, /Slide 5 had a chart/);
-  assert.match(first.next_step, new RegExp(path.join(deck, "import-report.md").replaceAll("/", "\\/")));
+  assert.match(first.next_step, new RegExp(literal(path.join(deck, "import-report.md"))));
   assert.equal(Object.hasOwn(readDeckConfig(deck).config, "import_followup"), false);
   const second = await poll(round("Shorter titles"));
   assert.doesNotMatch(second.next_step, /did not carry over/);

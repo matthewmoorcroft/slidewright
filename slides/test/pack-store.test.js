@@ -25,10 +25,10 @@ function scratch() {
 }
 
 test("the user packs folder defaults to _designs in the deck library root, or the configured folder", () => {
-  assert.equal(userPacksDir({ SLIDEWRIGHT_DECKS_DIR: "/tmp/decks" }), "/tmp/decks/_designs");
+  assert.equal(userPacksDir({ SLIDEWRIGHT_DECKS_DIR: "/tmp/decks" }), path.resolve("/tmp/decks", "_designs"));
   assert.equal(
     userPacksDir({ SLIDEWRIGHT_DESIGNS_DIR: "/tmp/packs", SLIDEWRIGHT_DECKS_DIR: "/tmp/decks" }),
-    "/tmp/packs",
+    path.resolve("/tmp/packs"),
   );
 });
 

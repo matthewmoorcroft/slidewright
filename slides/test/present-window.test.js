@@ -33,13 +33,16 @@ async function tempDir() {
   return mkdtemp(path.join(tmpdir(), "present-window-"));
 }
 
-// A stand-in browser: records the arguments it was started with, one line each.
+// A stand-in browser: records the arguments it was started with, one line each. Windows starts
+// only a real executable without a shell, so there the stand-in is Node itself, which starts and
+// then refuses the browser's flags: the route still starts a process, but nothing is recorded.
 function fakeBrowser(dir) {
-  const file = path.join(dir, "fake-browser.sh");
   const record = path.join(dir, "browser-args.txt");
+  if (process.platform === "win32") return { file: process.execPath, record, records: false };
+  const file = path.join(dir, "fake-browser.sh");
   writeFileSync(file, `#!/bin/sh\nfor arg in "$@"; do echo "$arg"; done > '${record}'\n`);
   chmodSync(file, 0o755);
-  return { file, record };
+  return { file, record, records: true };
 }
 
 async function waitFor(check, timeoutMs = 3000) {
@@ -198,10 +201,12 @@ test("POST /api/present/<id>/window answers tab by default, and opens an app win
     const opened = await post({ origin: base });
     assert.equal(opened.status, 200);
     assert.deepEqual(await opened.json(), { window: "app", browser: browser.file });
-    assert.ok(await waitFor(() => existsSync(browser.record)), "the browser was started");
-    const args = readFileSync(browser.record, "utf8").trim().split("\n");
-    assert.equal(args[0], `--app=${base}/present/${id}/#3`);
-    assert.equal(args[1], `--user-data-dir=${path.join(stateDir, PRESENT_PROFILE_DIR)}`);
+    if (browser.records) {
+      assert.ok(await waitFor(() => existsSync(browser.record)), "the browser was started");
+      const args = readFileSync(browser.record, "utf8").trim().split("\n");
+      assert.equal(args[0], `--app=${base}/present/${id}/#3`);
+      assert.equal(args[1], `--user-data-dir=${path.join(stateDir, PRESENT_PROFILE_DIR)}`);
+    }
 
     const unknown = await fetch(`${base}/api/present/${"0".repeat(16)}/window`, {
       method: "POST",
