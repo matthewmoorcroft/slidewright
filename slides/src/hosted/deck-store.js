@@ -219,6 +219,23 @@ export function createDeckStore(files, { now = () => new Date(), maxEvents = COM
     },
 
     /**
+     * One file of a deck's current version (a stylesheet, an image, a font) for a caller who may
+     * read the deck; the path is checked like a published one, so it never leaves the version's
+     * folder. Throws "no such deck" before it says anything about the file.
+     * @param {{ principal: string } | null} caller
+     * @param {string} id
+     * @param {string} path
+     */
+    async readFile(caller, id, path) {
+      const entry = decks.get(String(id ?? ""));
+      if (!entry || !can(caller, entry.meta, "read")) throw notFound();
+      const clean = assertDeckFilePath(path);
+      const bytes = await files.read(`decks/${entry.meta.id}/v${entry.meta.versions.at(-1).version}/${clean}`);
+      if (!bytes) throw new AxiError("No such file", "NOT_FOUND");
+      return bytes;
+    },
+
+    /**
      * Publish a version. A new id makes the caller its owner; an existing one needs CAN_EDIT, and
      * changing its grants needs CAN_MANAGE. A caller who cannot see the deck is told it does not
      * exist, the same answer as for a missing deck.
