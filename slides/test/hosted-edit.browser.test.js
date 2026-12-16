@@ -8,18 +8,22 @@
 // and resolve (resolve needs edit level); the page follows each new deck version; the page makes
 // no edits of its own").
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { launchBrowser } from "../src/browser.js";
+import { materializeTheme } from "../src/deck-config.js";
 import { createDeckStore, memoryFiles } from "../src/hosted/deck-store.js";
+import { collectDeckFiles } from "../src/hosted/publish.js";
 import { callerFromHeaders, createHostedServer } from "../src/hosted/server.js";
 
 const runBrowserE2e = process.env.LAVISH_AXI_BROWSER_E2E === "1";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-const SAMPLE = readFileSync(path.join(root, "examples/cleaner-air/deck.html"), "utf8");
+const EXAMPLE = path.join(root, "examples/cleaner-air");
+const SAMPLE = readFileSync(path.join(EXAMPLE, "deck.html"), "utf8");
 const DECK = "cleaner-air-1234abcd";
 const OWNER = { principal: "owner@example.com" };
 
@@ -39,7 +43,15 @@ test(
   { skip: !runBrowserE2e, timeout: 120_000 },
   async (t) => {
     const store = createDeckStore(memoryFiles(), {});
-    const files = (html) => [{ path: "deck.html", bytes: Buffer.from(html) }];
+    // The deck as `deck publish` sends it, theme folder included, so the page is styled as it is locally.
+    const folder = mkdtempSync(path.join(os.tmpdir(), "hosted-edit-"));
+    t.after(() => rmSync(folder, { recursive: true, force: true }));
+    cpSync(EXAMPLE, folder, { recursive: true });
+    materializeTheme(folder);
+    const files = (html) => {
+      writeFileSync(path.join(folder, "deck.html"), html);
+      return collectDeckFiles(folder).files;
+    };
     await store.publish({
       caller: OWNER,
       id: DECK,
@@ -76,6 +88,9 @@ test(
     await frame.click("h1");
     await frame.waitForSelector("pierce/.lavish-annotation-card textarea");
     await frame.type("pierce/.lavish-annotation-card textarea", "Shorten the title");
+    // Hosted comments are text only: the card offers no image control, so none can be refused later.
+    const attachRowHidden = await frame.$eval("pierce/.lavish-attach-row", (row) => row.hidden);
+    assert.equal(attachRowHidden, true, "the annotation card offers no Attach image");
     await frame.click("pierce/.lavish-send");
     await viewer.click("#send");
 

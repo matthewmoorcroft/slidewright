@@ -490,6 +490,53 @@ test("a comment keeps the element it was made on, bounded, and a resent note lan
   );
 });
 
+test("a batch of comments is checked whole before the first is written, and a note sent twice in it lands once", async () => {
+  const { store } = await publishedStore();
+  const count = () => store.listComments(OWNER, { deck: DECK, status: "all" }).matching;
+  await rejects(
+    () =>
+      store.addComments({
+        caller: VIEWER,
+        deck: DECK,
+        notes: [
+          { slide: slideA, text: "Fine", client_id: "b-1" },
+          { slide: "no-such-slide", text: "Cannot land", client_id: "b-2" },
+        ],
+      }),
+    /No slide/,
+  );
+  await rejects(
+    () =>
+      store.addComments({
+        caller: VIEWER,
+        deck: DECK,
+        notes: [
+          { slide: slideA, text: "Fine", client_id: "b-1" },
+          { slide: slideB, text: "   ", client_id: "b-3" },
+        ],
+      }),
+    /text/i,
+  );
+  assert.equal(count(), 0, "a refused batch leaves nothing behind");
+
+  const made = await store.addComments({
+    caller: VIEWER,
+    deck: DECK,
+    notes: [
+      { slide: slideA, text: "One", client_id: "b-1" },
+      { slide: slideB, text: "Two", client_id: "b-2" },
+      { slide: slideA, text: "One", client_id: "b-1" },
+    ],
+  });
+  assert.equal(made.length, 3);
+  assert.equal(made[2].comment_id, made[0].comment_id, "the same note twice in a batch is one comment");
+  assert.equal(count(), 2);
+  await rejects(
+    () => store.addComments({ caller: STRANGER, deck: DECK, notes: [{ slide: slideA, text: "x" }] }),
+    /No such deck/,
+  );
+});
+
 test("the comment revision rises with every record and needs read access", async () => {
   const { store } = await publishedStore();
   const start = store.commentRevision(VIEWER, DECK);

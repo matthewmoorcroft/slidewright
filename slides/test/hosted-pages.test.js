@@ -282,6 +282,35 @@ test("a note sent twice lands once, and a whole batch is checked before any of i
     1,
     "nothing of a refused batch lands",
   );
+
+  // A note the page shape accepts but the deck cannot (the slide is not in the version) is found
+  // only by the store, after the first note has passed every check the page makes.
+  const unknown = await send(handle, VIEWER, [
+    note({ prompt_id: "cccccccc-2222-3333-4444-555555555555", prompt: "Fine" }),
+    note({ prompt_id: "dddddddd-2222-3333-4444-555555555555", target: { slide_id: "nope" } }),
+  ]);
+  assert.equal(unknown.status, 404);
+  assert.equal(
+    store.listComments(OWNER, { deck: DECK, status: "all" }).matching,
+    1,
+    "a note the deck refuses leaves the notes before it unposted",
+  );
+});
+
+test("a note is anchored to the version it was queued on, even when a newer one is shown when it is sent", async () => {
+  const { handle, store } = await fixture();
+  const changed = SAMPLE.replace(/(data-slide-id="30d1c167"[^>]*>)/, "$1<p>Edited since</p>");
+  await store.publish({ caller: OWNER, id: DECK, files: deckFiles(changed) });
+  const sentAt2 = (prompts) => postJson(handle, VIEWER, `/api/${DECK}/prompts`, { prompts, version: 2 });
+  assert.equal(
+    (await sentAt2([note({ hosted_version: 1, prompt_id: "eeeeeeee-2222-3333-4444-555555555555" })])).status,
+    200,
+  );
+  assert.equal((await sentAt2([note({ prompt_id: "ffffffff-2222-3333-4444-555555555555" })])).status, 200);
+  const state = json(await get(handle, VIEWER, `/api/${DECK}/state`, { accept: "application/json" }));
+  const byClient = Object.fromEntries(state.chat.map((entry) => [entry.hosted.version, entry.hosted]));
+  assert.equal(byClient[1].anchor_state, "changed", "the note made on version 1 shows its slide has changed");
+  assert.equal(byClient[2].anchor_state === "changed", false, "a note with no stamp takes the version sent");
 });
 
 test("a note that is not about an element on a slide is refused with a reason, and so is an image", async () => {

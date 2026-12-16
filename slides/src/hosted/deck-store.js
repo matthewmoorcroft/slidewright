@@ -221,6 +221,42 @@ export function createDeckStore(files, { now = () => new Date(), maxEvents = COM
   }
 
   /**
+   * Check one comment against the deck: the thread this person already made for the same note
+   * identity (`sent`), or the fields to write. Writes nothing.
+   */
+  function prepareComment(entry, caller, { slide, text, version, element, client_id: clientId }) {
+    const identity = cleanClientId(clientId);
+    if (identity) {
+      const sent = [...threadsOf(entry).values()].find(
+        (thread) => thread.client_id === identity && writtenBy(thread, caller.principal),
+      );
+      if (sent) return { sent };
+    }
+    const clean = cleanText(text);
+    const latest = entry.meta.versions.at(-1).version;
+    const anchored = version === undefined || version === null ? latest : Number(version);
+    if (!Number.isInteger(anchored) || anchored < 1 || anchored > latest) {
+      throw new AxiError(`No version ${version}; this deck is at version ${latest}`, "VALIDATION_ERROR");
+    }
+    const target = slideInVersion(entry, anchored, slide);
+    const place = cleanElement(element);
+    return {
+      fields: {
+        ...target,
+        version: anchored,
+        text: clean,
+        ...(place ? { element: place } : {}),
+        ...(identity ? { client_id: identity } : {}),
+      },
+    };
+  }
+
+  async function postComment(entry, caller, fields) {
+    const event = await append(entry, "comment", caller, fields);
+    return describe(entry, threadsOf(entry).get(`c${event.seq}`));
+  }
+
+  /**
    * Delete everything a removed deck left in storage, its record last so a failure part way is
    * found and finished again by the record that is still there.
    */
@@ -432,32 +468,37 @@ export function createDeckStore(files, { now = () => new Date(), maxEvents = COM
      * already made, so a note whose answer was lost is never posted twice.
      * @param {{ caller: { principal: string } | null, deck: string, slide: string, text: string, version?: number | string, element?: object, client_id?: string }} request
      */
-    addComment({ caller, deck, slide, text, version, element, client_id: clientId }) {
+    addComment({ caller, deck, ...note }) {
       return serial(async () => {
         const entry = commentable(caller, deck, "comment");
-        const identity = cleanClientId(clientId);
-        if (identity) {
-          const sent = [...threadsOf(entry).values()].find(
-            (thread) => thread.client_id === identity && writtenBy(thread, caller.principal),
-          );
-          if (sent) return describe(entry, sent);
+        const prepared = prepareComment(entry, caller, note);
+        return prepared.sent ? describe(entry, prepared.sent) : postComment(entry, caller, prepared.fields);
+      });
+    },
+
+    /**
+     * Several comments at once, as the Edit page sends the notes it queued. Every note is checked
+     * (text, version, slide) before the first is written, so a note that cannot be taken leaves
+     * nothing of its batch behind. Needs CAN_VIEW. Returns the comments in order.
+     * @param {{ caller: { principal: string } | null, deck: string, notes: Array<{ slide: string, text: string, version?: number | string, element?: object, client_id?: string }> }} request
+     */
+    addComments({ caller, deck, notes }) {
+      return serial(async () => {
+        const entry = commentable(caller, deck, "comment");
+        const prepared = notes.map((note) => prepareComment(entry, caller, note));
+        const made = [];
+        /** @type {Map<string, object>} */
+        const byIdentity = new Map();
+        for (const item of prepared) {
+          const identity = item.fields?.client_id;
+          const again = identity ? byIdentity.get(identity) : undefined;
+          const comment = item.sent
+            ? describe(entry, item.sent)
+            : (again ?? (await postComment(entry, caller, item.fields)));
+          if (identity) byIdentity.set(identity, comment);
+          made.push(comment);
         }
-        const clean = cleanText(text);
-        const latest = entry.meta.versions.at(-1).version;
-        const anchored = version === undefined || version === null ? latest : Number(version);
-        if (!Number.isInteger(anchored) || anchored < 1 || anchored > latest) {
-          throw new AxiError(`No version ${version}; this deck is at version ${latest}`, "VALIDATION_ERROR");
-        }
-        const target = slideInVersion(entry, anchored, slide);
-        const place = cleanElement(element);
-        const event = await append(entry, "comment", caller, {
-          ...target,
-          version: anchored,
-          text: clean,
-          ...(place ? { element: place } : {}),
-          ...(identity ? { client_id: identity } : {}),
-        });
-        return describe(entry, threadsOf(entry).get(`c${event.seq}`));
+        return made;
       });
     },
 
