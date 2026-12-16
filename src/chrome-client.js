@@ -4581,7 +4581,7 @@ function restoreHostedReplyDrafts(drafts) {
 
 // One comment action: reply, resolve or reopen. The answer is the whole comment list again, so
 // the panel redraws from what the app holds, not from what this tab guessed.
-async function hostedAction(path, body) {
+async function hostedAction(path, body, onAccepted) {
   const response = await fetch(String(HOSTED.stateUrl).replace(/\/state$/, "") + path, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -4592,6 +4592,8 @@ async function hostedAction(path, body) {
     showSendHint(String(data.error || "That did not work."), 5000, false);
     return;
   }
+  // Before the redraw, which would otherwise restore the sent words as an open draft.
+  if (onAccepted) onAccepted();
   const revision = parseChatRevision(data.chat_revision);
   if (revision !== null) syncChat(data.chat || [], revision);
 }
@@ -4629,7 +4631,14 @@ chatLog.addEventListener("submit", (event) => {
   if (!text) return;
   const send = /** @type {HTMLButtonElement} */ (form.querySelector('button[type="submit"]'));
   send.disabled = true;
-  hostedAction("/comments/" + encodeURIComponent(String(form.dataset.comment)) + "/replies", { text }).finally(() => {
+  const comment = String(form.dataset.comment);
+  hostedAction("/comments/" + encodeURIComponent(comment) + "/replies", { text }, () => {
+    for (const open of chatLog.querySelectorAll(".hosted-reply-form")) {
+      if (/** @type {HTMLElement} */ (open).dataset.comment !== comment) continue;
+      /** @type {HTMLTextAreaElement} */ (open.querySelector("textarea")).value = "";
+      /** @type {HTMLElement} */ (open).hidden = true;
+    }
+  }).finally(() => {
     send.disabled = false;
   });
 });
