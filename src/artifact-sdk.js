@@ -2347,9 +2347,11 @@ export function createArtifactSdk(
       '<div class="lavish-hint">' +
       (SAVE_ON_PRESS ? "Enter to comment" : "Enter to queue &middot; " + sendNowHint + "+Enter to send") +
       (ATTACHMENTS_OFF ? "" : " &middot; paste or drop an image") +
-      '</div><div class="lavish-row"><button class="lavish-cancel" type="button">Cancel</button><button class="lavish-send" type="button">' +
-      (SAVE_ON_PRESS ? "Comment" : "Queue") +
-      "</button></div>";
+      '</div><div class="lavish-row"><button class="lavish-cancel" type="button">Cancel</button><button class="lavish-send" type="button">Queue</button></div>';
+    if (SAVE_ON_PRESS) {
+      const press = card.querySelector(".lavish-send");
+      if (press) press.textContent = "Comment";
+    }
     root.appendChild(card);
 
     // Clamp the card fully inside the viewport. Called again whenever its height
