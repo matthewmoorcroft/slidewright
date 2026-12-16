@@ -1,6 +1,7 @@
 // The hosting app's HTTP surface, separate from the local app: it serves the MCP door, the list of
-// decks a caller can see and the publish route, and nothing else. It never opens a file path it
-// is given; every deck it serves was published into its own store.
+// decks a caller can see, the publish route, and a deck's slide frames, files and presentation
+// (the pieces a viewer is built from), and nothing else. It never opens a file path it is given;
+// every deck it serves was published into its own store.
 //
 // Trust: the caller is named by the hosting platform's proxy in request headers (which ones is
 // the platform adapter's choice). The server must listen only where that proxy is the one way in
@@ -14,16 +15,12 @@ import http from "node:http";
 import { AxiError } from "axi-sdk-js";
 
 import { isOpaqueOriginFontLoad } from "../font-cors.js";
-import { COMMENT_LIMITS } from "./comments.js";
 import { createMcpHandler } from "./mcp.js";
 import {
   PAGE_CONTENT_SECURITY_POLICY,
   PRESENT_CONTENT_SECURITY_POLICY,
   SLIDE_CONTENT_SECURITY_POLICY,
   SLIDE_FRAME_POLICY,
-  deckPage,
-  deckUrl,
-  listPage,
   messagePage,
   presentDocument,
   slideDocument,
@@ -35,9 +32,6 @@ import { PUBLISH_LIMITS, assertDeckFilePath, notFound } from "./deck-store.js";
 export const MAX_BODY_BYTES = Math.ceil(PUBLISH_LIMITS.maxBytes * 1.4) + 64 * 1024;
 
 const MAX_GROUPS = 1000;
-
-// A comment form is a few thousand characters of text; anything larger is not one.
-const MAX_FORM_BYTES = COMMENT_LIMITS.maxTextChars * 8 + 4096;
 
 const FILE_TYPES = {
   ".css": "text/css; charset=utf-8",
@@ -121,22 +115,6 @@ function page(status, html, policy = PAGE_CONTENT_SECURITY_POLICY, extra = {}) {
   };
 }
 
-const safeDecode = (text) => {
-  try {
-    return decodeURIComponent(text);
-  } catch {
-    return text;
-  }
-};
-
-function redirect(location) {
-  return {
-    status: 303,
-    headers: { location, "cache-control": "no-store", "content-security-policy": PAGE_CONTENT_SECURITY_POLICY },
-    body: Buffer.alloc(0),
-  };
-}
-
 /** What a person sees when a page request fails; an unexpected failure shows no details. */
 function pageFailure(error) {
   const status = error instanceof AxiError ? (STATUS[error.code] ?? 400) : 500;
@@ -213,40 +191,8 @@ export function createHostedServer({ store, identify, groupsFor, allowedOrigins 
     return true;
   }
 
-  /** The caller's view of a deck for the pages: only what `readable` lets them see. */
-  function deckView(caller, id) {
-    const { meta, slides } = store.readable(caller, id);
-    return { meta, slides, version: meta.versions.at(-1), access: levelFor(caller, meta) };
-  }
-
-  function formFields(headers, body) {
-    if (
-      !String(headers["content-type"] ?? "")
-        .toLowerCase()
-        .startsWith("application/x-www-form-urlencoded")
-    ) {
-      throw new AxiError("Send the form as application/x-www-form-urlencoded", "VALIDATION_ERROR");
-    }
-    if (body.length > MAX_FORM_BYTES) throw new AxiError("That form is too large", "TOO_LARGE");
-    return new URLSearchParams(body.toString("utf8"));
-  }
-
-  /** Every page, frame and asset: each starts at the deck store's readable check. */
-  async function handlePage({ method, pathname, headers, body, caller }) {
-    const listing = method === "GET" && pathname === "/";
-    if (listing) {
-      const decks = store.visibleDecks(caller).map((meta) => ({
-        id: meta.id,
-        title: meta.title,
-        owner: meta.owner,
-        access: levelFor(caller, meta),
-        version: meta.versions.at(-1).version,
-        published_at: meta.versions.at(-1).published_at,
-        open_comments: store.commentCounts(caller, meta.id).open,
-      }));
-      return page(200, listPage({ you: caller.principal, appName: serverInfo.name, decks }));
-    }
-
+  /** Every slide frame, presentation and file: each starts at the deck store's readable check. */
+  async function handlePage({ method, pathname, headers, caller }) {
     const route = /^\/deck\/([^/]+)(?:\/(.*))?$/.exec(pathname);
     if (!route) throw new AxiError("Not found", "NOT_FOUND");
     let id;
@@ -256,28 +202,6 @@ export function createHostedServer({ store, identify, groupsFor, allowedOrigins 
       rest = route[2] ?? "";
     } catch {
       throw notFound();
-    }
-    const base = deckUrl(id);
-
-    if (method === "GET" && rest === "") {
-      const view = deckView(caller, id);
-      const comments = store.listComments(caller, { deck: id, status: "all", limit: COMMENT_LIMITS.listMax });
-      return page(
-        200,
-        deckPage({
-          deck: {
-            id: view.meta.id,
-            title: view.meta.title,
-            owner: view.meta.owner,
-            version: view.version.version,
-            published_at: view.version.published_at,
-          },
-          access: view.access,
-          slides: view.slides.map(({ number, slide_id, title }) => ({ number, slide_id, title })),
-          threads: comments.comments,
-          truncated: comments.truncated,
-        }),
-      );
     }
 
     const slide = /^slides\/(\d{1,5})$/.exec(rest);
@@ -289,7 +213,7 @@ export function createHostedServer({ store, identify, groupsFor, allowedOrigins 
     }
 
     if (method === "GET" && (rest === "present" || rest === "present/")) {
-      const html = presentDocument(store.readable(caller, id).html, id);
+      const html = presentDocument(store.readable(caller, id).html);
       if (html === null) throw new AxiError("This deck has no slides to present", "NOT_FOUND");
       return page(200, html, PRESENT_CONTENT_SECURITY_POLICY);
     }
@@ -320,30 +244,6 @@ export function createHostedServer({ store, identify, groupsFor, allowedOrigins 
       };
     }
 
-    if (method === "POST" && rest === "comments") {
-      const form = formFields(headers, body);
-      const comment = await store.addComment({
-        caller,
-        deck: id,
-        slide: form.get("slide") ?? "",
-        version: form.get("version") || undefined,
-        text: form.get("text") ?? "",
-      });
-      return redirect(`${base}#${comment.comment_id}`);
-    }
-
-    const reply = /^comments\/([^/]+)\/replies$/.exec(rest);
-    if (method === "POST" && reply) {
-      const form = formFields(headers, body);
-      await store.reply({
-        caller,
-        deck: id,
-        comment_id: safeDecode(reply[1]),
-        text: form.get("text") ?? "",
-      });
-      return redirect(`${base}#${safeDecode(reply[1])}`);
-    }
-
     // Reading the deck first keeps a stranger's answer the same for every unknown address.
     store.readable(caller, id);
     throw new AxiError("Not found", "NOT_FOUND");
@@ -355,10 +255,8 @@ export function createHostedServer({ store, identify, groupsFor, allowedOrigins 
    */
   async function handle({ method, url, headers, body = Buffer.alloc(0) }) {
     const { pathname } = new URL(url, "http://hosted.invalid");
-    // A browser gets a page for every answer on the page routes, errors included.
-    const pageRequest =
-      pathname.startsWith("/deck/") ||
-      (pathname === "/" && method === "GET" && String(headers.accept ?? "").includes("text/html"));
+    // A browser gets a page for every answer on the deck routes, errors included.
+    const pageRequest = pathname.startsWith("/deck/");
     try {
       if (pathname === "/health" && method === "GET") return json(200, { app: serverInfo.name, ok: true });
 
@@ -380,7 +278,7 @@ export function createHostedServer({ store, identify, groupsFor, allowedOrigins 
       }
 
       if (pageRequest) {
-        return await handlePage({ method, pathname, headers, body, caller });
+        return await handlePage({ method, pathname, headers, caller });
       }
 
       if (pathname === "/" && method === "GET") {
