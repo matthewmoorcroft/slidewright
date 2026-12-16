@@ -1,0 +1,140 @@
+/* global document */
+// The hosting app's Edit page in a real headless Chrome (puppeteer, its own hosting server on a
+// free port, callers named by the proxy header the browser is told to send). Opt-in, like the other
+// browser suites:
+//   LAVISH_AXI_BROWSER_E2E=1 node --test slides/test/hosted-edit.browser.test.js
+// Intent: the task's words ("annotating any element posts a shared comment, signed and anchored to
+// slide and element; the Conversation panel shows everyone's comments with author, time, replies
+// and resolve (resolve needs edit level); the page follows each new deck version; the page makes
+// no edits of its own").
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+import { launchBrowser } from "../src/browser.js";
+import { createDeckStore, memoryFiles } from "../src/hosted/deck-store.js";
+import { callerFromHeaders, createHostedServer } from "../src/hosted/server.js";
+
+const runBrowserE2e = process.env.LAVISH_AXI_BROWSER_E2E === "1";
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+const SAMPLE = readFileSync(path.join(root, "examples/cleaner-air/deck.html"), "utf8");
+const DECK = "cleaner-air-1234abcd";
+const OWNER = { principal: "owner@example.com" };
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+async function until(check, timeoutMs = 10_000) {
+  const end = Date.now() + timeoutMs;
+  while (Date.now() < end) {
+    const value = await check();
+    if (value) return value;
+    await wait(100);
+  }
+  return await check();
+}
+
+test(
+  "a viewer annotates an element, an editor sees the comment and resolves it, and the page follows a new version",
+  { skip: !runBrowserE2e, timeout: 120_000 },
+  async (t) => {
+    const store = createDeckStore(memoryFiles(), {});
+    const files = (html) => [{ path: "deck.html", bytes: Buffer.from(html) }];
+    await store.publish({
+      caller: OWNER,
+      id: DECK,
+      files: files(SAMPLE),
+      grants: [
+        { principal: "viewer@example.com", level: "CAN_VIEW" },
+        { principal: "editor@example.com", level: "CAN_EDIT" },
+      ],
+    });
+    const port = 20_000 + (process.pid % 20_000);
+    const app = createHostedServer({
+      store,
+      identify: (headers) => callerFromHeaders(headers, ["x-forwarded-email"]),
+      allowedOrigins: [`http://127.0.0.1:${port}`],
+      serverInfo: { name: "test-review", version: "0" },
+    });
+    const server = await app.listen({ port });
+    const browser = await launchBrowser();
+    t.after(async () => {
+      await browser.close();
+      server.close();
+    });
+    const open = async (who) => {
+      const page = await browser.newPage();
+      await page.setViewport({ width: 1440, height: 900 });
+      await page.setExtraHTTPHeaders({ "x-forwarded-email": who });
+      await page.goto(`http://127.0.0.1:${port}/deck/${DECK}/edit`, { waitUntil: "networkidle2" });
+      return page;
+    };
+
+    const viewer = await open("viewer@example.com");
+    const frame = await until(() => viewer.frames().find((candidate) => candidate.url().includes("/artifact/")));
+    await frame.waitForSelector("h1");
+    await frame.click("h1");
+    await frame.waitForSelector("pierce/.lavish-annotation-card textarea");
+    await frame.type("pierce/.lavish-annotation-card textarea", "Shorten the title");
+    await frame.click("pierce/.lavish-send");
+    await viewer.click("#send");
+
+    const comment = await until(() => store.listComments(OWNER, { deck: DECK, status: "all" }).comments[0]);
+    assert.equal(comment.author, "viewer@example.com");
+    assert.equal(comment.element.selector, "div#slide-1 > h1");
+
+    const editor = await open("editor@example.com");
+    const thread = await until(() => editor.$("#chatLog .hosted-thread"));
+    assert.ok(thread, "the editor sees the viewer's comment");
+    const texts = await editor.$$eval("#chatLog .hosted-thread", (nodes) => nodes.map((node) => node.textContent));
+    assert.match(texts[0], /viewer@example\.com/);
+    assert.match(texts[0], /Shorten the title/);
+    const viewerActions = await viewer.$$eval("#chatLog .hosted-action", (nodes) =>
+      nodes.map((node) => node.textContent),
+    );
+    assert.ok(!viewerActions.includes("Resolve"), "a viewer is not offered Resolve");
+    assert.ok(
+      (await editor.$$eval("#chatLog .hosted-action", (nodes) => nodes.map((n) => n.textContent))).includes("Resolve"),
+    );
+
+    await editor.evaluate(() => {
+      for (const button of document.querySelectorAll("#chatLog .hosted-action")) {
+        if (button.textContent === "Resolve") /** @type {HTMLElement} */ (button).click();
+      }
+    });
+    await until(() => store.listComments(OWNER, { deck: DECK, status: "all" }).comments[0].status === "resolved");
+    // The viewer's open page picks the resolution up without a reload. A page in a background tab
+    // polls a quarter as often, so the viewer comes to the front first.
+    await viewer.bringToFront();
+    assert.ok(
+      await until(
+        () => viewer.$eval("#chatLog .hosted-status", (node) => node.textContent === "resolved").catch(() => false),
+        12_000,
+      ),
+    );
+
+    // A new version: the page reloads its frame on its own.
+    const before = await viewer.$eval("#artifact", (node) => node.getAttribute("src"));
+    await store.publish({
+      caller: OWNER,
+      id: DECK,
+      files: files(SAMPLE.replace("Cleaner air, <span>sooner</span>", "Cleaner air, faster")),
+    });
+    assert.ok(
+      await until(async () => {
+        const inner = viewer.frames().find((candidate) => candidate.url().includes("/artifact/"));
+        return inner
+          ? (await inner.evaluate(() => document.querySelector("h1")?.textContent ?? "")) === "Cleaner air, faster"
+          : false;
+      }, 15_000),
+      `the frame moved off ${before} to version 2`,
+    );
+
+    // The page offers no edit: no instant-edit script was wired into the review document.
+    const offered = await viewer
+      .frames()
+      .find((candidate) => candidate.url().includes("/artifact/"))
+      .evaluate(() => document.querySelectorAll("[data-lavish-action], [contenteditable]").length);
+    assert.equal(offered, 0);
+  },
+);
