@@ -133,6 +133,24 @@ test(
       (await editor.$$eval("#chatLog .hosted-action", (nodes) => nodes.map((n) => n.textContent))).includes("Resolve"),
     );
 
+    // A reply is saved and its form closes and empties, so the sent words do not come back as a draft.
+    await viewer.bringToFront();
+    await viewer.evaluate(() => {
+      for (const button of document.querySelectorAll("#chatLog .hosted-action")) {
+        if (button.textContent === "Reply") /** @type {HTMLElement} */ (button).click();
+      }
+    });
+    await viewer.type("#chatLog .hosted-reply-form:not([hidden]) textarea", "It wraps on two lines");
+    await viewer.click("#chatLog .hosted-reply-form:not([hidden]) button[type=submit]");
+    await until(() => store.listComments(OWNER, { deck: DECK, status: "all" }).comments[0].replies.length === 1);
+    await wait(1000);
+    assert.equal(
+      await viewer.$$eval("#chatLog .hosted-reply-form:not([hidden])", (forms) => forms.length),
+      0,
+      "the reply form closes once the reply is saved",
+    );
+    assert.equal(await viewer.$eval("#chatLog .hosted-reply-form textarea", (area) => area.value), "");
+
     await editor.evaluate(() => {
       for (const button of document.querySelectorAll("#chatLog .hosted-action")) {
         if (button.textContent === "Resolve") /** @type {HTMLElement} */ (button).click();
