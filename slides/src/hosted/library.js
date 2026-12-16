@@ -86,7 +86,7 @@ export function createHostedLibrary({
 
   /**
    * What the library shows now, without waiting for the hosting app: the last answer, refreshed in
-   * the background when it is older than a few seconds, or `loading` before the first one. The
+   * the background when it is older than `KEEP_MS` (30 seconds), or `loading` before the first one. The
    * local library's own decks never wait on a slow token command or an unreachable hosting app.
    */
   return async function hostedLibrary() {
