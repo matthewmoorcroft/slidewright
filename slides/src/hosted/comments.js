@@ -25,6 +25,29 @@ export function eventPath(deckId, seq) {
   return `decks/${deckId}/comments/e${String(seq).padStart(6, "0")}.json`;
 }
 
+const ELEMENT_FIELD_MAX = { kind: 20, label: 40, excerpt: 120, selector: 512 };
+const CLIENT_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
+
+/**
+ * The element a comment was made on, as the Edit page's annotation names it: a kind (`element`,
+ * `text`, `cell`), its label, a short excerpt and the selector that finds it. Only those strings
+ * are kept, each bounded, so a record never carries more than the page shows; null when none is.
+ */
+export function cleanElement(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const kept = {};
+  for (const [field, max] of Object.entries(ELEMENT_FIELD_MAX)) {
+    const text = typeof value[field] === "string" ? value[field].replace(/\s+/g, " ").trim() : "";
+    if (text) kept[field] = text.slice(0, max);
+  }
+  return Object.keys(kept).length ? kept : null;
+}
+
+/** The identity the Edit page gives a note when it queues it; it makes a resent note land once. */
+export function cleanClientId(value) {
+  return typeof value === "string" && CLIENT_ID_PATTERN.test(value) ? value : undefined;
+}
+
 /** The sequence number in an event file's name, or null for any other name. */
 export function eventSeqOf(fileName) {
   const match = /^e(\d{6,})\.json$/.exec(fileName);
@@ -122,6 +145,8 @@ export function foldThreads(events) {
         author: event.by,
         created_at: event.at,
         text: event.text,
+        element: event.element ?? null,
+        client_id: event.client_id ?? "",
         status: "open",
         replies: [],
         resolution: null,
