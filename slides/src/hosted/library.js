@@ -3,7 +3,7 @@
 // prints a bearer token, both from the environment. Nothing is configured, or the app cannot be
 // reached, and the local library is exactly what it was: it never waits for the hosting app, and a
 // failure is said, never thrown.
-import { execFile } from "node:child_process";
+import { exec } from "node:child_process";
 
 import { HOSTED_TOKEN_COMMAND_ENV, HOSTED_URL_ENV } from "../identity.js";
 import { hostedUrl, tokenFromOutput } from "./publish.js";
@@ -16,11 +16,9 @@ const KEEP_MS = 30_000;
 /** Run the token command without blocking the server. */
 function runTokenCommand(command) {
   return new Promise((resolve, reject) => {
-    execFile(
-      "/bin/sh",
-      ["-c", command],
-      { encoding: "utf8", timeout: TOKEN_COMMAND_TIMEOUT_MS, maxBuffer: 64 * 1024 },
-      (error, stdout) => (error ? reject(error) : resolve(stdout)),
+    // The platform's own shell (cmd on Windows), since the local library runs wherever the person does.
+    exec(command, { encoding: "utf8", timeout: TOKEN_COMMAND_TIMEOUT_MS, maxBuffer: 64 * 1024 }, (error, stdout) =>
+      error ? reject(error) : resolve(stdout),
     );
   });
 }

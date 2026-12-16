@@ -402,6 +402,9 @@ async function hostedApp(t, decks) {
 }
 
 /** The library as the page reads it, once the server has an answer from the hosting app. */
+/** A token command that runs the same under sh and cmd. */
+const printToken = (token) => `node -e "process.stdout.write('${token}')"`;
+
 async function libraryWithHosted(base) {
   for (let attempt = 0; attempt < 100; attempt += 1) {
     const library = await fetch(`${base}/api/library`).then((response) => response.json());
@@ -416,7 +419,7 @@ test("the library lists hosted decks beside local ones, each opening on the host
   const { base, root } = await startServer(t, {
     env: {
       SLIDEWRIGHT_HOSTED_URL: url,
-      SLIDEWRIGHT_HOSTED_TOKEN_COMMAND: "echo tok-me",
+      SLIDEWRIGHT_HOSTED_TOKEN_COMMAND: printToken("tok-me"),
     },
   });
   runNew([path.join(root, "alpha"), "--title", "Alpha"]);
@@ -450,7 +453,7 @@ test("a library with no hosting app set up, or one that cannot be reached, lists
   const failing = await startServer(t, {
     env: {
       SLIDEWRIGHT_HOSTED_URL: url,
-      SLIDEWRIGHT_HOSTED_TOKEN_COMMAND: "echo super-secret >&2; exit 3",
+      SLIDEWRIGHT_HOSTED_TOKEN_COMMAND: `node -e "process.stderr.write('super-secret');process.exit(3)"`,
     },
   });
   const refused = await libraryWithHosted(failing.base);
@@ -464,7 +467,7 @@ test("a library with no hosting app set up, or one that cannot be reached, lists
   );
 
   const wrong = await startServer(t, {
-    env: { SLIDEWRIGHT_HOSTED_URL: url, SLIDEWRIGHT_HOSTED_TOKEN_COMMAND: "echo tok-other" },
+    env: { SLIDEWRIGHT_HOSTED_URL: url, SLIDEWRIGHT_HOSTED_TOKEN_COMMAND: printToken("tok-other") },
   });
   const unsigned = await libraryWithHosted(wrong.base);
   assert.match(unsigned.hosted.error, /answered 401/);
@@ -473,7 +476,10 @@ test("a library with no hosting app set up, or one that cannot be reached, lists
 test("the local decks never wait for a slow hosting app: the first answer says the hosted decks are loading", async (t) => {
   const url = await hostedApp(t, [["quarterly-12345678", "Quarterly review"]]);
   const { base, root } = await startServer(t, {
-    env: { SLIDEWRIGHT_HOSTED_URL: url, SLIDEWRIGHT_HOSTED_TOKEN_COMMAND: "sleep 2; echo tok-me" },
+    env: {
+      SLIDEWRIGHT_HOSTED_URL: url,
+      SLIDEWRIGHT_HOSTED_TOKEN_COMMAND: `node -e "setTimeout(() => process.stdout.write('tok-me'), 2000)"`,
+    },
   });
   runNew([path.join(root, "alpha"), "--title", "Alpha"]);
   const started = Date.now();
