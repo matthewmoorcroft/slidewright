@@ -193,6 +193,7 @@ const revisionsCount = /** @type {HTMLSpanElement} */ (document.getElementById("
 const revisionsDrawer = /** @type {HTMLDivElement} */ (document.getElementById("revisionsDrawer"));
 const revisionsSummary = /** @type {HTMLParagraphElement} */ (document.getElementById("revisionsSummary"));
 const revisionsList = /** @type {HTMLDivElement} */ (document.getElementById("revisionsList"));
+const sendActions = /** @type {HTMLDivElement} */ (document.getElementById("sendActions"));
 const sendHint = /** @type {HTMLDivElement} */ (document.getElementById("sendHint"));
 const whiteboardOverlay = /** @type {HTMLDivElement} */ (document.getElementById("whiteboardOverlay"));
 const whiteboardFrame = /** @type {HTMLIFrameElement} */ (document.getElementById("whiteboardFrame"));
@@ -326,7 +327,7 @@ const TERMINAL_PREPARATION_TIMEOUT_MS = 5000;
 // answering), deliver those words without a snapshot instead of waiting forever.
 const SNAPSHOT_REQUEST_TIMEOUT_MS = 5000;
 const SEND_STALLED_COPY = `Still trying to send. Your feedback is saved in this tab. Keep this tab open while ${APP_NAME} catches up, and check that the server is running.`;
-const SEND_FAILED_COPY = `Could not send. Your feedback is still queued in this tab. Check that ${APP_NAME} is running, then click ${HOSTED ? "Send comments" : "Send to Agent"} to retry.`;
+const SEND_FAILED_COPY = `Could not send. Your feedback is still queued in this tab. Check that ${APP_NAME} is running, then click ${HOSTED ? "Retry sending" : "Send to Agent"} to retry.`;
 const TERMINAL_SEND_FAILED_COPY = `Could not send. Your terminal feedback is still queued in this tab. Check that ${APP_NAME} is running, then click Send & End to retry the same batch.`;
 const HEALTH_NO_ANSWER_TITLE = `${APP_NAME} did not answer.`;
 const HEALTH_NO_ANSWER_COPY = `${APP_NAME} did not answer the check, so this page cannot tell whether it is running. Try again in a moment.`;
@@ -674,6 +675,8 @@ function updateSendState() {
   chatInput.disabled = ended || terminalReserved;
   chatAttachButton.disabled = ended || terminalReserved;
   endButton.disabled = ended || terminalReserved;
+  // The only thing to send on a hosted page is a note that did not go through the first time.
+  if (HOSTED) sendActions.hidden = queued.length === 0;
   if (warningsQueueButton) updateWarningSelectionState();
 }
 
@@ -1481,6 +1484,24 @@ function beginFeedbackPreparation() {
   };
   feedbackPreparations.add(preparation);
   return preparation;
+}
+
+// A hosted note is a shared comment from the moment the annotation card's button is pressed. The
+// frame is the deck's own code, which can post the same message the card does, so the chrome
+// takes a save only while the person is mid click or keypress (transient user activation, which a
+// click inside the frame gives this document too, as for relayDeckEdit) and no faster than a
+// person can open, write and press a card. A script can still post inside the few seconds after
+// a real click in the frame; that is the narrowest window the browser gives.
+const HOSTED_SAVE_GAP_MS = 1000;
+let lastHostedSave = 0;
+function saveHostedNote(rawPrompt) {
+  if (!navigator.userActivation?.isActive) return false;
+  const now = Date.now();
+  if (now - lastHostedSave < HOSTED_SAVE_GAP_MS) return false;
+  if (!enqueuePrompt(rawPrompt)) return false;
+  lastHostedSave = now;
+  sendQueued();
+  return true;
 }
 
 function enqueuePrompt(rawPrompt, /** @type {FeedbackPreparation | null} */ preparation = null) {
@@ -4066,9 +4087,13 @@ window.addEventListener("message", (event) => {
   }
   // The artifact spoke, so it rendered and ran its SDK - there is nothing fatal to probe for.
   if (msg.type === "lavish:queuePrompt") {
-    enqueuePrompt(msg.prompt);
-    // Queued from inside the artifact, where the closed dock is the only sign it landed.
-    pulseSheetDock();
+    if (HOSTED) {
+      saveHostedNote(msg.prompt);
+    } else {
+      enqueuePrompt(msg.prompt);
+      // Queued from inside the artifact, where the closed dock is the only sign it landed.
+      pulseSheetDock();
+    }
   }
   if (msg.type === "lavish:snapshot") {
     completeSnapshotRequest(msg.snapshot_request_id, msg.snapshot || "");
@@ -4094,7 +4119,9 @@ window.addEventListener("message", (event) => {
   // There is deliberately no attachment-delete message. See removeAttachment's
   // removal note below: the iframe cannot be trusted to decide a delete, and the
   // chrome cannot see every live reference, so reclamation is the sweeper's job.
-  if (msg.type === "lavish:sendQueuedPrompts") sendQueued();
+  // A hosted deck's script can call the SDK's send as easily as the card can, so the card saves a
+  // note itself (saveHostedNote) and this message does nothing there.
+  if (msg.type === "lavish:sendQueuedPrompts" && !HOSTED) sendQueued();
   if (msg.type === "lavish:endSession") endSession();
   if (msg.type === "lavish:revisions") applyRevisionMessage(msg);
   if (msg.type === "lavish:toggleAnnotationMode") toggleAnnotationMode();

@@ -85,14 +85,35 @@ test(
     const viewer = await open("viewer@example.com");
     const frame = await until(() => viewer.frames().find((candidate) => candidate.url().includes("/artifact/")));
     await frame.waitForSelector("h1");
+    // A script in the deck posts what the card posts, with no click of the person's behind it.
+    // Puppeteer runs `evaluate` as a user gesture, which opens the few seconds in which a script could
+    // ride it, so the script waits those out first.
+    await frame.evaluate(() => {
+      setTimeout(() => {
+        const lavish = /** @type {any} */ (window).lavish;
+        lavish.queuePrompt("Posted by the deck itself", { selector: "div#slide-1 > h1", tag: "h1", text: "Title" });
+        lavish.sendQueuedPrompts();
+      }, 6500);
+    });
+    await wait(8000);
+    assert.equal(
+      store.listComments(OWNER, { deck: DECK, status: "all" }).matching,
+      0,
+      "a deck script cannot post a comment as the viewer",
+    );
+    assert.equal(await viewer.$eval("#queuedLog", (log) => log.children.length), 0, "nor leave a note queued");
+
     await frame.click("h1");
     await frame.waitForSelector("pierce/.lavish-annotation-card textarea");
     await frame.type("pierce/.lavish-annotation-card textarea", "Shorten the title");
     // Hosted comments are text only: the card offers no image control, so none can be refused later.
     const attachRowHidden = await frame.$eval("pierce/.lavish-attach-row", (row) => row.hidden);
     assert.equal(attachRowHidden, true, "the annotation card offers no Attach image");
+    // The card's own button is the whole act: it says so, and there is no Send step after it.
+    assert.equal(await frame.$eval("pierce/.lavish-send", (button) => button.textContent), "Comment");
+    assert.equal(await viewer.$eval("#sendActions", (actions) => actions.hidden), true, "nothing waits to be sent");
+
     await frame.click("pierce/.lavish-send");
-    await viewer.click("#send");
 
     const comment = await until(() => store.listComments(OWNER, { deck: DECK, status: "all" }).comments[0]);
     assert.equal(comment.author, "viewer@example.com");
