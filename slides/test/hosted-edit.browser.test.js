@@ -1,4 +1,4 @@
-/* global document */
+/* global document, window */
 // The hosting app's Edit page in a real headless Chrome (puppeteer, its own hosting server on a
 // free port, callers named by the proxy header the browser is told to send). Opt-in, like the other
 // browser suites:
