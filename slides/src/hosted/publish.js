@@ -100,18 +100,14 @@ export function collectDeckFiles(deckDir) {
 }
 
 /** Run the token command and return the token it prints (raw text, or JSON with access_token). */
-export function tokenFromCommand(command, { run = spawnSync, platform = process.platform } = {}) {
+export function tokenFromCommand(command, { run = spawnSync } = {}) {
   if (!command) {
     throw new AxiError("No token command for the hosting app", "VALIDATION_ERROR", [
       `Set ${HOSTED_TOKEN_COMMAND_ENV} to a command that prints your bearer token`,
     ]);
   }
-  // Windows has no /bin/sh; /s makes cmd drop the quotes Node adds around the command line.
-  const [shell, shellArgs] =
-    platform === "win32"
-      ? [process.env.ComSpec ?? "cmd.exe", ["/d", "/s", "/c", command]]
-      : ["/bin/sh", ["-c", command]];
-  const result = run(shell, shellArgs, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  // shell: true lets Node pick /bin/sh or cmd.exe and pass cmd.exe the command verbatim, so a quoted path survives on Windows.
+  const result = run(command, [], { shell: true, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   if (result.status !== 0) {
     throw new AxiError(`The token command failed (exit ${result.status})`, "AUTH_ERROR", [
       String(result.stderr ?? "")

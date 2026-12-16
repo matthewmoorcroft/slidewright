@@ -451,20 +451,18 @@ test("the token command's output is read as JSON or raw text, and failures say s
   assert.throws(() => tokenFromCommand("", {}), /No token command/);
 });
 
-test("the token command runs through the platform's shell, so it works on Windows runners too", () => {
-  /** @type {any[][]} */
+test("the token command goes to the platform's shell whole, so a quoted Windows path survives", () => {
+  /** @type {any[]} */
   const calls = [];
   const run = /** @type {any} */ (
-    (/** @type {string} */ program, /** @type {string[]} */ args) => {
-      calls.push([program, args]);
+    (/** @type {string} */ program, /** @type {string[]} */ args, /** @type {any} */ options) => {
+      calls.push({ program, args, shell: options.shell });
       return { status: 0, stdout: "tok", stderr: "" };
     }
   );
-  tokenFromCommand("echo tok", { run, platform: "linux" });
-  tokenFromCommand("echo tok", { run, platform: "win32" });
-  assert.deepEqual(calls[0], ["/bin/sh", ["-c", "echo tok"]]);
-  assert.deepEqual(calls[1][1], ["/d", "/s", "/c", "echo tok"]);
-  assert.match(String(calls[1][0]), /cmd/i);
+  const command = '"C:\\Program Files\\tool\\tool.exe" auth token';
+  tokenFromCommand(command, { run });
+  assert.deepEqual(calls, [{ program: command, args: [], shell: true }]);
 });
 
 test("deck hosted publish posts the deck with the token, and decks lists", async (t) => {
