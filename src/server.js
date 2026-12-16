@@ -3146,7 +3146,13 @@ export function createSdkJs(
   key,
   artifactRevision = 0,
   artifactLoadToken = "",
-  { maxAttachmentCount, maxAttachmentBytes, acceptedImageMime = ACCEPTED_IMAGE_MIME, noAttachments = false, saveOnPress = false } = {},
+  {
+    maxAttachmentCount,
+    maxAttachmentBytes,
+    acceptedImageMime = ACCEPTED_IMAGE_MIME,
+    noAttachments = false,
+    saveOnPress = false,
+  } = {},
 ) {
   const mermaidHelperSource = serializeModuleHelpers(mermaidNode);
   const tableHelperSource = serializeModuleHelpers(tableCellHelpers);
