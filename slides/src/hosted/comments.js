@@ -6,6 +6,9 @@
 //
 //   comment   a reviewer's note on one slide, as that slide was in one published version
 //   reply     more words on a comment
+//   claim     an agent takes the comment up: it is marked as being worked on and signed with whose
+//             agent took it
+//   release   the claim is given up; the comment is open again
 //   resolve   the owner's side marks it dealt with (with an optional note)
 //   reopen    it was not dealt with after all (with an optional note)
 //
@@ -17,8 +20,30 @@ import { AxiError } from "axi-sdk-js";
 import { principalKey } from "./permissions.js";
 
 export const COMMENT_LIMITS = { maxTextChars: 4000, maxEvents: 2000, listDefault: 50, listMax: 200 };
-export const COMMENT_STATUSES = ["open", "resolved", "all"];
-const EVENT_TYPES = new Set(["comment", "reply", "resolve", "reopen"]);
+// `open` is a comment nobody has taken up and `claimed` one an agent is working on; both are
+// unresolved.
+export const COMMENT_STATUSES = ["open", "claimed", "resolved", "all"];
+const EVENT_TYPES = new Set(["comment", "reply", "claim", "release", "resolve", "reopen"]);
+// A claim older than this may be taken over by another agent, so an agent that stopped does not
+// hold a comment for good.
+export const CLAIM_STALE_MS = 2 * 60 * 60 * 1000;
+const AGENT_LABEL_MAX = 60;
+
+/** An agent's own name (such as "Claude Code") kept short and on one line, or undefined. */
+export function cleanAgentLabel(value) {
+  const text = String(value ?? "")
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\u0000-\u001f\u007f]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, AGENT_LABEL_MAX);
+  return text || undefined;
+}
+
+/** How a claim is signed: whose agent took the comment up. */
+export function claimSignature(by, agent) {
+  return `${by}'s agent${agent ? ` (${agent})` : ""}`;
+}
 
 /** Where an event is kept: one file per event, numbered in the order they happened. */
 export function eventPath(deckId, seq) {
@@ -123,6 +148,7 @@ export function foldThreads(events) {
         created_at: event.at,
         text: event.text,
         status: "open",
+        claim: null,
         replies: [],
         resolution: null,
         reopened: null,
@@ -134,8 +160,21 @@ export function foldThreads(events) {
     const note = typeof event.text === "string" && event.text ? event.text : undefined;
     if (event.type === "reply") {
       thread.replies.push({ reply_id: `r${event.seq}`, author: event.by, at: event.at, text: event.text });
-    } else if (event.type === "resolve" && thread.status === "open") {
+    } else if (event.type === "claim" && thread.status !== "resolved") {
+      const agent = typeof event.agent === "string" && event.agent ? event.agent : undefined;
+      thread.status = "claimed";
+      thread.claim = {
+        by: event.by,
+        at: event.at,
+        ...(agent ? { agent } : {}),
+        signed: claimSignature(event.by, agent),
+      };
+    } else if (event.type === "release" && thread.status === "claimed") {
+      thread.status = "open";
+      thread.claim = null;
+    } else if (event.type === "resolve" && thread.status !== "resolved") {
       thread.status = "resolved";
+      thread.claim = null;
       thread.resolution = { by: event.by, at: event.at, ...(note ? { note } : {}) };
       thread.reopened = null;
     } else if (event.type === "reopen" && thread.status === "resolved") {

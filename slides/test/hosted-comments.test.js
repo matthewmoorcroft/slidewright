@@ -229,10 +229,10 @@ test("a changed slide that is changed back is current again; a flag names where 
 test("storage only appends: one new file per change, never rewritten, and a publish leaves them alone", async () => {
   const { files, store } = await publishedStore();
   const writes = [];
-  const write = files.write.bind(files);
-  files.write = async (file, bytes) => {
+  const writeIf = files.writeIf.bind(files);
+  files.writeIf = async (file, bytes, expected) => {
     writes.push(file);
-    return write(file, bytes);
+    return writeIf(file, bytes, expected);
   };
   const eventFiles = () => [...files.files.keys()].filter((key) => key.includes("/comments/")).sort();
 
@@ -320,12 +320,14 @@ test("comment counts name the open comments per slide", async () => {
   await store.resolveComment({ caller: OWNER, deck: DECK, comment_id: one.comment_id });
   assert.deepEqual(await store.commentCounts(VIEWER, DECK), {
     open: 2,
+    claimed: 0,
     flagged: 0,
     by_slide: { [slideA]: 1, [slideB]: 1 },
   });
   await store.publish({ caller: OWNER, id: DECK, files: deckFiles(editedDeck({ drop: slideA, change: slideB })) });
   assert.deepEqual(await store.commentCounts(VIEWER, DECK), {
     open: 2,
+    claimed: 0,
     flagged: 2,
     by_slide: { [slideA]: 1, [slideB]: 1 },
   });
@@ -381,7 +383,7 @@ test("MCP: the five comment tools exist, with the right annotations, and say how
     body: Buffer.from(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} })),
   });
   const { instructions } = JSON.parse(init.body.toString("utf8")).result;
-  for (const word of ["add_comment", "list_comments", "resolve_comment", "deck hosted publish", "flagged"]) {
+  for (const word of ["add_comment", "list_comments", "resolve_comment", "claim_comment", "apply_ops", "flagged"]) {
     assert.ok(instructions.includes(word), `the instructions mention ${word}`);
   }
 });
