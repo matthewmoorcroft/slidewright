@@ -1,8 +1,8 @@
-// The hosted app's slide frames, files and presentation, and the cross-site refusal on its write
-// routes. Called in process, no port.
-// Intent: the task's words (remove the hosted list page, deck page and comment forms, keeping the
-// sandboxed slide frames, Present, file serving and the tightened Origin and Referer guard on /mcp
-// and publish; a deck the caller cannot see answers No such deck).
+// The hosted app's slide frames, files and presentation, the old deck address leading to the Edit
+// page, and the cross-site refusal on its write routes. Called in process, no port.
+// Intent: the task's words (keep the sandboxed slide frames, Present, file serving and the
+// tightened Origin and Referer guard on /mcp and publish; the old comment forms stay gone). The
+// Edit page, library and who-sees-which-deck facts are owned by hosted-pages.test.js.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
