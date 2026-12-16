@@ -12,6 +12,9 @@ const emptyEl = document.getElementById("empty");
 const countEl = document.getElementById("deckCount");
 const searchEl = /** @type {HTMLInputElement} */ (document.getElementById("search"));
 const rootsEl = document.getElementById("roots");
+const hostedSection = document.getElementById("hostedSection");
+const hostedDecksEl = document.getElementById("hostedDecks");
+const hostedNoteEl = document.getElementById("hostedNote");
 const bannerEl = document.getElementById("serverBanner");
 const toastEl = document.getElementById("toast");
 const newDialog = document.getElementById("newDialog");
@@ -245,6 +248,56 @@ function deckCard(deck) {
   return card;
 }
 
+const HOSTED_ACCESS = { CAN_VIEW: "Can view", CAN_EDIT: "Can edit", CAN_MANAGE: "Can manage" };
+
+// A deck in the hosting app: its Edit page and its presentation open there, where the hosting
+// app's own sign-in applies, so the card is two links and no thumbnail.
+function hostedCard(deck, base) {
+  const card = el("article", "deck-card");
+  card.dataset.hostedId = deck.id;
+  const thumb = el("div", "deck-thumb");
+  thumb.append(el("span", "deck-thumb-empty", "Hosted"));
+  card.append(thumb);
+  const body = el("div", "deck-body");
+  body.append(el("h2", "deck-title", deck.title));
+  const meta = el("p", "deck-meta");
+  meta.append(el("span", "deck-pack", HOSTED_ACCESS[deck.access] || String(deck.access || "")));
+  meta.append(el("span", "", `v${deck.version}`));
+  if (deck.published_at) meta.append(el("span", "", relativeTime(deck.published_at)));
+  body.append(meta);
+  const root = `${base}/deck/${encodeURIComponent(deck.id)}`;
+  const open = /** @type {HTMLAnchorElement} */ (el("a", "button", "Open"));
+  open.href = `${root}/edit`;
+  open.target = "_blank";
+  open.rel = "noopener noreferrer";
+  const present = pageLink("Present", `${root}/present`);
+  present.target = "_blank";
+  present.rel = "noopener noreferrer";
+  const actions = el("div", "deck-actions");
+  actions.append(open, present);
+  body.append(actions);
+  card.append(body);
+  return card;
+}
+
+function renderHosted(query) {
+  const hosted = library.hosted;
+  if (!hosted?.configured) {
+    hostedSection.hidden = true;
+    return;
+  }
+  const shown = (hosted.decks || []).filter((deck) => matches({ title: deck.title, dir: "", pack: "" }, query));
+  hostedSection.hidden = false;
+  hostedDecksEl.replaceChildren(...shown.map((deck) => hostedCard(deck, hosted.url)));
+  hostedNoteEl.textContent = hosted.error
+    ? hosted.error
+    : shown.length === 0
+      ? query
+        ? "No hosted deck matches."
+        : "No hosted decks have been shared with you yet."
+      : "";
+}
+
 // A pack's display name (it can be renamed; the id in deck.json stays), or the id itself for a
 // pack the library does not list, such as one in the deck's own folder.
 function packLabel(id) {
@@ -266,6 +319,7 @@ function render() {
   const shown = library.decks.filter((deck) => matches(deck, query));
   thumbObserver.disconnect();
   decksEl.replaceChildren(...shown.map(deckCard));
+  renderHosted(query);
   const total = library.decks.length;
   countEl.textContent = !loaded
     ? ""

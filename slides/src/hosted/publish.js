@@ -91,7 +91,12 @@ export function tokenFromCommand(command, { run = spawnSync } = {}) {
         .slice(0, 300) || "Sign in again, then retry",
     ]);
   }
-  const output = String(result.stdout ?? "").trim();
+  return tokenFromOutput(result.stdout);
+}
+
+/** A token command's output: raw text, or JSON with access_token. */
+export function tokenFromOutput(stdout) {
+  const output = String(stdout ?? "").trim();
   try {
     const parsed = JSON.parse(output);
     if (typeof parsed?.access_token === "string") return parsed.access_token;
@@ -102,8 +107,9 @@ export function tokenFromCommand(command, { run = spawnSync } = {}) {
   return output;
 }
 
-function hostedUrl(flag) {
-  const url = flag ?? process.env[HOSTED_URL_ENV];
+/** The hosting app's origin from a flag or the environment; https, or this computer for a test. */
+export function hostedUrl(flag, env = process.env) {
+  const url = flag ?? env[HOSTED_URL_ENV];
   if (!url) {
     throw new AxiError("No hosting app URL", "VALIDATION_ERROR", [`Pass --url <app url> or set ${HOSTED_URL_ENV}`]);
   }
