@@ -381,3 +381,26 @@ test("a pull keeps files added here, and refuses to replace a changed deck.json 
   assert.equal((await cli(OWNER, ["deck", "hosted", "pull", dir, "--force"])).status, 0);
   assert.ok(existsSync(path.join(dir, "notes-to-self.md")));
 });
+
+test("a pull that changes only deck.json leaves a split working copy split", async () => {
+  const split = freshDeck("split-motion");
+  assert.equal((await cli(OWNER, ["deck", "theme", split])).status, 0);
+  assert.equal((await cli(OWNER, ["deck", "split", split])).status, 0);
+  assert.equal((await cli(OWNER, ["deck", "hosted", "adopt", split, "--id", "split-motion"])).status, 0);
+  const before = JSON.parse(readFileSync(path.join(split, "deck.json"), "utf8")).slides;
+  const done = await tool(OWNER, "apply_ops", {
+    deck: "split-motion",
+    items: [{ type: "deck-op", op: "motion", enabled: false }],
+    base: {},
+    note: "Motion off",
+  });
+  assert.equal(done.version, 2);
+  const pulled = await cli(OWNER, ["deck", "hosted", "pull", split]);
+  assert.equal(pulled.status, 0, pulled.stderr + pulled.stdout);
+  assert.equal(pulled.value.slides_rebuilt, undefined, "deck.html did not change, so the slide files are untouched");
+  const config = JSON.parse(readFileSync(path.join(split, "deck.json"), "utf8"));
+  assert.equal(config.motion.enabled, false);
+  assert.deepEqual(config.slides, before, "the folder's own slide order is kept");
+  assert.ok(existsSync(path.join(split, "slides")));
+  assert.equal((await cli(OWNER, ["deck", "hosted", "pull", split])).value.status, "up to date");
+});

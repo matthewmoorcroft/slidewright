@@ -106,7 +106,8 @@ export function applyOpsProducer(items) {
     }
     applied.sort((a, b) => a.n - b.n);
     return {
-      html: syncChartScript(edited.html).html,
+      // The motion switch alone leaves deck.html as it is, rather than writing it out again.
+      html: slideItems.length ? syncChartScript(edited.html).html : html,
       files,
       summary: summarize(applied),
       report: { ...edited.report, applied, skipped: [] },
