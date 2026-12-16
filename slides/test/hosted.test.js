@@ -452,6 +452,22 @@ test("the token command's output is read as JSON or raw text, and failures say s
   assert.throws(() => tokenFromCommand("", {}), /No token command/);
 });
 
+test("the token command runs through the platform's shell, so it works on Windows runners too", () => {
+  /** @type {any[][]} */
+  const calls = [];
+  const run = /** @type {any} */ (
+    (/** @type {string} */ program, /** @type {string[]} */ args) => {
+      calls.push([program, args]);
+      return { status: 0, stdout: "tok", stderr: "" };
+    }
+  );
+  tokenFromCommand("echo tok", { run, platform: "linux" });
+  tokenFromCommand("echo tok", { run, platform: "win32" });
+  assert.deepEqual(calls[0], ["/bin/sh", ["-c", "echo tok"]]);
+  assert.deepEqual(calls[1][1], ["/d", "/s", "/c", "echo tok"]);
+  assert.match(String(calls[1][0]), /cmd/i);
+});
+
 test("deck hosted publish posts the deck with the token, and decks lists", async (t) => {
   const dir = mkdtempSync(path.join(os.tmpdir(), "hosted-run-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
