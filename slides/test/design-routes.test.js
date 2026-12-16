@@ -231,3 +231,14 @@ test("the shared bar has Designs, and a deck page names the deck's pack with a l
   });
   assert.match(bar, /<span class="app-deck-design" title="Design: Own &lt;pack&gt;, a pack in the deck's own folder">/);
 });
+
+// The hosting app's top bar has no Designs or History: those pages are in the local app.
+test("the top bar can render pages disabled as local-only, and leave out the Present-on-another-screen script", () => {
+  const deck = { id: "abc", title: "T" };
+  const html = appBarStartHtml({ active: "edit", deck, localOnly: ["designs", "history"], presentWindow: false });
+  assert.match(html, /<span class="app-nav-item" data-app-nav="designs" aria-disabled="true"/);
+  assert.match(html, /<span class="app-nav-item" data-app-nav="history" aria-disabled="true"/);
+  assert.match(html, /<a class="app-nav-item" data-app-nav="present" href="\/deck\/abc\/present"/);
+  assert.doesNotMatch(html, /data-present-window/);
+  assert.match(appBarStartHtml({ active: "edit", deck }), /data-present-window/, "the local bar keeps it");
+});
