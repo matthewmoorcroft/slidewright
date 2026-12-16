@@ -223,6 +223,9 @@ export function createDeckStore(files, { now = () => new Date(), maxEvents = COM
   /**
    * Check one comment against the deck: the thread this person already made for the same note
    * identity (`sent`), or the fields to write. Writes nothing.
+   * @param {any} entry
+   * @param {{ principal: string }} caller
+   * @param {{ slide: string, text: string, version?: number | string, element?: object, client_id?: string }} note
    */
   function prepareComment(entry, caller, { slide, text, version, element, client_id: clientId }) {
     const identity = cleanClientId(clientId);
