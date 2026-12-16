@@ -401,10 +401,10 @@ async function hostedApp(t, decks) {
   return `http://127.0.0.1:${listener.address().port}`;
 }
 
-/** The library as the page reads it, once the server has an answer from the hosting app. */
 /** A token command that runs the same under sh and cmd. */
 const printToken = (token) => `node -e "process.stdout.write('${token}')"`;
 
+/** The library as the page reads it, once the server has an answer from the hosting app. */
 async function libraryWithHosted(base) {
   for (let attempt = 0; attempt < 100; attempt += 1) {
     const library = await fetch(`${base}/api/library`).then((response) => response.json());
