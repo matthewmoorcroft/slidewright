@@ -9,6 +9,9 @@ const key = String(sessionData.key || "");
 // shows one shared comment thread per note (everyone's, from the app), follows the deck's
 // versions by polling, and offers none of the local session's agent, publish or export actions.
 const HOSTED = sessionData.hosted && typeof sessionData.hosted === "object" ? sessionData.hosted : null;
+// The deck version the page shows; a note is stamped with it when queued, so it is anchored to
+// the slide as the person saw it even if a newer version arrives before they send.
+let hostedVersion = HOSTED ? Number(HOSTED.version) || 0 : 0;
 const filePath = String(sessionData.file || "");
 const queueStorageKey = "lavish-axi:queued:" + key;
 const terminalStorageKey = "lavish-axi:terminal:" + key;
@@ -1485,6 +1488,7 @@ function enqueuePrompt(rawPrompt, /** @type {FeedbackPreparation | null} */ prep
   // The sandboxed iframe is untrusted: never accept a caller-supplied settlement identity.
   const prompt = adoptQueuedPrompt(rawPrompt, false);
   if (!prompt) return false;
+  if (HOSTED) prompt.hosted_version = hostedVersion;
 
   const queueKey = promptQueueKey(prompt);
   if (queueKey) {
@@ -1938,7 +1942,7 @@ async function submitQueuedOnce(submission, preserveFailureState = false) {
     return;
   }
   const body = { prompts: prompts.map(stripInternalPromptFields), domSnapshot: submission.domSnapshot };
-  // The comment anchors to the slide as it was in the version this page shows.
+  // A note made before this page had its version stamped is anchored to the version shown now.
   if (HOSTED) {
     body.version = hostedVersion;
     delete body.domSnapshot;
@@ -4492,7 +4496,6 @@ let eventReconnectDelayMs = 500;
 // resolve redraws the panel; an unsent annotation card is replayed after the reload like a
 // local one.
 const HOSTED_POLL_MS = 4000;
-let hostedVersion = HOSTED ? Number(HOSTED.version) || 0 : 0;
 async function pollHosted() {
   let again = true;
   try {

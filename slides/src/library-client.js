@@ -289,13 +289,15 @@ function renderHosted(query) {
   const shown = (hosted.decks || []).filter((deck) => matches({ title: deck.title, dir: "", pack: "" }, query));
   hostedSection.hidden = false;
   hostedDecksEl.replaceChildren(...shown.map((deck) => hostedCard(deck, hosted.url)));
-  hostedNoteEl.textContent = hosted.error
-    ? hosted.error
-    : shown.length === 0
-      ? query
-        ? "No hosted deck matches."
-        : "No hosted decks have been shared with you yet."
-      : "";
+  hostedNoteEl.textContent = hosted.loading
+    ? "Loading hosted decks…"
+    : hosted.error
+      ? hosted.error
+      : shown.length === 0
+        ? query
+          ? "No hosted deck matches."
+          : "No hosted decks have been shared with you yet."
+        : "";
 }
 
 // A pack's display name (it can be renamed; the id in deck.json stays), or the id itself for a
@@ -352,6 +354,9 @@ async function load() {
     library = await response.json();
     loaded = true;
     render();
+    // The hosting app is read in the background: the local decks show at once and the hosted ones
+    // follow when the server has them.
+    if (library.hosted?.loading) setTimeout(load, 1500);
   } catch (error) {
     if (!loaded) toast(error instanceof Error ? error.message : String(error), { error: true });
   }

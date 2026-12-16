@@ -305,21 +305,14 @@ export function createHostedServer({ store, identify, groupsFor, allowedOrigins 
       if (request.prompts.length > MAX_NOTES_PER_SEND) {
         throw new AxiError(`Send at most ${MAX_NOTES_PER_SEND} notes at a time`, "VALIDATION_ERROR");
       }
-      // Every note is checked before any is posted, so a refused batch leaves nothing half sent.
-      const comments = request.prompts.map(commentFromPrompt);
-      const acknowledged = [];
-      for (const note of comments) {
-        await store.addComment({
-          caller,
-          deck: id,
-          slide: note.slide,
-          text: note.text,
-          version: request.version,
-          element: note.element,
-          client_id: note.client_id,
-        });
-        if (note.client_id) acknowledged.push(note.client_id);
-      }
+      // The store checks every note (text, version, slide) before it writes the first, so a
+      // refused batch leaves nothing half sent. A note carries the version it was made on; one
+      // queued before that was recorded takes the version the page showed when it was sent.
+      const notes = request.prompts
+        .map(commentFromPrompt)
+        .map((note) => ({ ...note, version: note.version ?? request.version }));
+      await store.addComments({ caller, deck: id, notes });
+      const acknowledged = notes.flatMap((note) => (note.client_id ? [note.client_id] : []));
       const { version, state } = reviewState(caller, id);
       return json(200, { version, ...state, ack_ids: acknowledged });
     }
@@ -480,7 +473,7 @@ export function createHostedServer({ store, identify, groupsFor, allowedOrigins 
           "cache-control": "no-store",
           "x-content-type-options": "nosniff",
         },
-        body: Buffer.from(createSdkJs(id, asked, token)),
+        body: Buffer.from(createSdkJs(id, asked, token, { noAttachments: true })),
       };
     }
     const asset = await assets.read(pathname.slice(1));

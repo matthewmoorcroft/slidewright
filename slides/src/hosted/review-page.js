@@ -77,10 +77,12 @@ export function chatState({ threads, version, records, you, canResolve }) {
 
 /**
  * One queued note from an annotation card, as the comment it becomes. The slide comes from the
- * card's own target (the SDK names the slide it is in); a note with no slide, a freeform message
+ * card's own target (the SDK names the slide it is in) and its version from the page that queued
+ * it (`hosted_version`), so a note made before a new version is anchored to what was commented on;
+ * a note with no slide, a freeform message
  * or a whiteboard or layout note has nowhere on a deck to stand and is refused.
  * @param {any} prompt
- * @returns {{ slide: string, text: string, element: object | undefined, client_id: string | undefined }}
+ * @returns {{ slide: string, text: string, element: object | undefined, client_id: string | undefined, version: number | undefined }}
  */
 export function commentFromPrompt(prompt) {
   const refuse = (message) => new AxiError(message, "VALIDATION_ERROR");
@@ -101,6 +103,7 @@ export function commentFromPrompt(prompt) {
     text: String(prompt.prompt ?? ""),
     element: entry?.anchor,
     client_id: entry?.prompt_id,
+    version: Number.isSafeInteger(prompt.hosted_version) ? prompt.hosted_version : undefined,
   };
 }
 

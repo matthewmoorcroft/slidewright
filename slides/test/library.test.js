@@ -401,6 +401,16 @@ async function hostedApp(t, decks) {
   return `http://127.0.0.1:${listener.address().port}`;
 }
 
+/** The library as the page reads it, once the server has an answer from the hosting app. */
+async function libraryWithHosted(base) {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    const library = await fetch(`${base}/api/library`).then((response) => response.json());
+    if (!library.hosted?.loading) return library;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  throw new Error("the hosting app was never answered for");
+}
+
 test("the library lists hosted decks beside local ones, each opening on the hosting app", async (t) => {
   const url = await hostedApp(t, [["quarterly-12345678", "Quarterly review"]]);
   const { base, root } = await startServer(t, {
@@ -410,7 +420,7 @@ test("the library lists hosted decks beside local ones, each opening on the host
     },
   });
   runNew([path.join(root, "alpha"), "--title", "Alpha"]);
-  const library = await fetch(`${base}/api/library`).then((response) => response.json());
+  const library = await libraryWithHosted(base);
   assert.equal(library.decks.length, 1, "the local deck is still listed");
   assert.equal(library.hosted.configured, true);
   assert.equal(library.hosted.url, url);
@@ -443,7 +453,7 @@ test("a library with no hosting app set up, or one that cannot be reached, lists
       SLIDEWRIGHT_HOSTED_TOKEN_COMMAND: "echo super-secret >&2; exit 3",
     },
   });
-  const refused = await fetch(`${failing.base}/api/library`).then((response) => response.json());
+  const refused = await libraryWithHosted(failing.base);
   assert.equal(refused.hosted.configured, true);
   assert.deepEqual(refused.hosted.decks, []);
   assert.equal(refused.hosted.error, "The hosting app could not be reached");
@@ -456,6 +466,21 @@ test("a library with no hosting app set up, or one that cannot be reached, lists
   const wrong = await startServer(t, {
     env: { SLIDEWRIGHT_HOSTED_URL: url, SLIDEWRIGHT_HOSTED_TOKEN_COMMAND: "echo tok-other" },
   });
-  const unsigned = await fetch(`${wrong.base}/api/library`).then((response) => response.json());
+  const unsigned = await libraryWithHosted(wrong.base);
   assert.match(unsigned.hosted.error, /answered 401/);
+});
+
+test("the local decks never wait for a slow hosting app: the first answer says the hosted decks are loading", async (t) => {
+  const url = await hostedApp(t, [["quarterly-12345678", "Quarterly review"]]);
+  const { base, root } = await startServer(t, {
+    env: { SLIDEWRIGHT_HOSTED_URL: url, SLIDEWRIGHT_HOSTED_TOKEN_COMMAND: "sleep 2; echo tok-me" },
+  });
+  runNew([path.join(root, "alpha"), "--title", "Alpha"]);
+  const started = Date.now();
+  const first = await fetch(`${base}/api/library`).then((response) => response.json());
+  assert.ok(Date.now() - started < 1500, "the library answered before the token command finished");
+  assert.equal(first.decks.length, 1);
+  assert.equal(first.hosted.loading, true);
+  assert.deepEqual(first.hosted.decks, []);
+  assert.equal((await libraryWithHosted(base)).hosted.decks.length, 1, "the hosted decks follow");
 });

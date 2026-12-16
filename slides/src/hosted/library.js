@@ -1,10 +1,11 @@
 // The hosted decks the person can see, for the local library to list beside the decks on disk.
 // It reads the hosting app the way `deck hosted decks` does: the app's address and a command that
 // prints a bearer token, both from the environment. Nothing is configured, or the app cannot be
-// reached, and the local library is exactly what it was; the failure is said, never thrown.
+// reached, and the local library is exactly what it was: it never waits for the hosting app, and a
+// failure is said, never thrown.
 import { execFile } from "node:child_process";
 
-import { HOSTED_TOKEN_COMMAND_ENV } from "../identity.js";
+import { HOSTED_TOKEN_COMMAND_ENV, HOSTED_URL_ENV } from "../identity.js";
 import { hostedUrl, tokenFromOutput } from "./publish.js";
 
 const TOKEN_COMMAND_TIMEOUT_MS = 15_000;
@@ -36,7 +37,7 @@ export function createHostedLibrary({
 } = {}) {
   /** @type {{ at: number, value: object } | null} */
   let kept = null;
-  /** @type {Promise<object> | null} */
+  /** @type {Promise<void> | null} */
   let inflight = null;
 
   async function read() {
@@ -45,10 +46,7 @@ export function createHostedLibrary({
     try {
       url = hostedUrl(undefined, undefined, env);
     } catch (error) {
-      // No address at all means hosting is simply not set up; a bad one is worth saying.
-      return env.SLIDEWRIGHT_HOSTED_URL
-        ? { configured: true, url: "", decks: [], error: error.message }
-        : { configured: false };
+      return { configured: true, url: "", decks: [], error: error.message };
     }
     if (!command)
       return { configured: true, url, decks: [], error: `Set ${HOSTED_TOKEN_COMMAND_ENV} to list hosted decks` };
@@ -76,16 +74,24 @@ export function createHostedLibrary({
     }
   }
 
-  return async function hostedLibrary() {
-    if (kept && now() - kept.at < KEEP_MS) return kept.value;
+  function refresh() {
     inflight ??= read()
       .then((value) => {
         kept = { at: now(), value };
-        return value;
       })
       .finally(() => {
         inflight = null;
       });
-    return inflight;
+  }
+
+  /**
+   * What the library shows now, without waiting for the hosting app: the last answer, refreshed in
+   * the background when it is older than a few seconds, or `loading` before the first one. The
+   * local library's own decks never wait on a slow token command or an unreachable hosting app.
+   */
+  return async function hostedLibrary() {
+    if (!env[HOSTED_URL_ENV]) return { configured: false };
+    if (!kept || now() - kept.at >= KEEP_MS) refresh();
+    return kept?.value ?? { configured: true, url: "", decks: [], error: null, loading: true };
   };
 }
