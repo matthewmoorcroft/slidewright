@@ -411,6 +411,8 @@ async function pull(positional, flags, switches, { fetchImpl, token }) {
     snapshot = taken.skipped ? taken.unchanged_since : taken.id;
   }
   const wasSplit = isSplitDeck(deckDir);
+  // The app's deck.json has no slide-file order; a split folder keeps its own when deck.html is not replaced.
+  const ownSlides = wasSplit ? JSON.parse(readFileSync(path.join(deckDir, DECK_FILE), "utf8")).slides : null;
   const redeck = downloads.some((file) => file.path === DECK_HTML);
   for (const file of downloads) {
     mkdirSync(path.dirname(file.local), { recursive: true });
@@ -431,6 +433,7 @@ async function pull(positional, flags, switches, { fetchImpl, token }) {
   editDeckJson(deckDir, (raw) => {
     raw.hosted = { url, id };
     if (resplit) delete raw.slides;
+    else if (ownSlides) raw.slides = ownSlides;
     return { write: true };
   });
   // A split deck keeps its slide files as the source: they are made again from the pulled deck.
