@@ -10,7 +10,7 @@ import path from "node:path";
 import { AxiError } from "axi-sdk-js";
 
 import { applyOperation } from "../apply.js";
-import { applyDirectEdits, describeDirectEdit, DIRECT_EDIT_TYPES } from "../apply-ops.js";
+import { applyDirectEdits, DIRECT_EDIT_TYPES, motionWith, planDeckOps } from "../apply-ops.js";
 import { syncChartScript } from "../charts.js";
 import { DECK_FILE, resolveDeckDesign } from "../deck-config.js";
 import { lintReport } from "../lint.js";
@@ -82,29 +82,18 @@ export function applyOpsProducer(items) {
     const slideItems = items.filter(({ target }) => target.type !== "deck-op");
     const deckItems = items.filter(({ target }) => target.type === "deck-op");
     const edited = applyDirectEdits(html, slideItems);
-    const skipped = [...edited.report.skipped];
-    let enabled = null;
-    const applied = [...edited.report.applied];
-    for (const { n, target } of deckItems) {
-      const entry = { n, type: "deck-op", slide_id: null, edit: describeDirectEdit(target) };
-      if (target.op !== "motion") skipped.push({ ...entry, reason: `unknown deck operation ${target.op}` });
-      else if (typeof target.enabled !== "boolean")
-        skipped.push({ ...entry, reason: "motion needs enabled true or false" });
-      else {
-        enabled = target.enabled;
-        applied.push(entry);
-      }
-    }
+    const plan = planDeckOps(deckItems);
+    const skipped = [...edited.report.skipped, ...plan.skipped];
+    const applied = [...edited.report.applied, ...plan.applied];
     if (skipped.length) {
-      const error = new AxiError(
+      throw new AxiError(
         `Nothing was changed. Item ${skipped[0].n} could not be applied: ${skipped[0].reason}`,
         "VALIDATION_ERROR",
         ["Read the deck again for the slides as they are now"],
       );
-      throw error;
     }
     const files = new Map();
-    if (enabled !== null) {
+    if (plan.enabled !== null) {
       const current = await readFile(DECK_FILE);
       let config;
       try {
@@ -112,13 +101,8 @@ export function applyOpsProducer(items) {
       } catch {
         throw new AxiError("deck.json is not valid JSON, so the motion switch cannot be changed", "VALIDATION_ERROR");
       }
-      const motion = config.motion && typeof config.motion === "object" ? config.motion : {};
-      if ((motion.enabled !== false) !== enabled) {
-        files.set(
-          DECK_FILE,
-          Buffer.from(`${JSON.stringify({ ...config, motion: { ...motion, enabled } }, null, 2)}\n`),
-        );
-      }
+      const motion = motionWith(config, plan.enabled);
+      if (motion) files.set(DECK_FILE, Buffer.from(`${JSON.stringify({ ...config, motion }, null, 2)}\n`));
     }
     applied.sort((a, b) => a.n - b.n);
     return {

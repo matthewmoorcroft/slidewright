@@ -321,15 +321,18 @@ Hosted decks (a hosting app holds the deck for review, and can hold its source):
   hosted adopt <deck> [--url <app>] [--id <id>] [--grant <person>=view|edit|manage,…] [--title "T"]
                                    Publish the deck and make the app hold its newest version, with
                                    your own token from ${HOSTED_TOKEN_COMMAND_ENV}. You become the
-                                   owner. Missing slide ids are added. From then on the deck changes
+                                   owner of a new deck; adopting an existing review copy needs manage.
+                                   Missing slide ids are added. From then on the deck changes
                                    only through the app's MCP tools (read_deck, apply_ops,
                                    write_slide); this folder is a working copy
   hosted pull [<deck>] [--id <id>] [--url <app>] [--force]
                                    Bring this folder to the newest hosted version, for \`check\`
                                    (which needs Chrome, so it runs here, not in the app) and
                                    \`export\`, and to read slides. Refused when the folder has
-                                   changes the app lacks unless --force; a snapshot is taken first.
-                                   A deck split into slide files becomes a single deck.html. With
+                                   changes the app lacks (deck.html, deck.json, theme or asset files)
+                                   unless --force; a snapshot is taken first. Files you added here
+                                   stay; a split deck's slides/ is made again from the pulled
+                                   deck.html. With
                                    --id (and --url) it fills an empty folder with someone's deck
   poll <deck>                      On a hosted deck, wait for a comment nobody has taken up and
                                    print it; --timeout-ms ends the wait. Take it up with the
