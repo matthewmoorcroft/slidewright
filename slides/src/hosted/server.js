@@ -473,7 +473,7 @@ export function createHostedServer({ store, identify, groupsFor, allowedOrigins 
           "cache-control": "no-store",
           "x-content-type-options": "nosniff",
         },
-        body: Buffer.from(createSdkJs(id, asked, token, { noAttachments: true })),
+        body: Buffer.from(createSdkJs(id, asked, token, { noAttachments: true, saveOnPress: true })),
       };
     }
     const asset = await assets.read(pathname.slice(1));
