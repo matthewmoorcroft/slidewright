@@ -5,6 +5,10 @@ const sessionData = JSON.parse(sessionDataElement?.textContent || "{}");
 // The product name comes from the server (slides/src/identity.js), so this static file never names it.
 const APP_NAME = String(sessionData.appName || "");
 const key = String(sessionData.key || "");
+// slidewright: set when the hosting app serves this page for a deck in its store. The page then
+// shows one shared comment thread per note (everyone's, from the app), follows the deck's
+// versions by polling, and offers none of the local session's agent, publish or export actions.
+const HOSTED = sessionData.hosted && typeof sessionData.hosted === "object" ? sessionData.hosted : null;
 const filePath = String(sessionData.file || "");
 const queueStorageKey = "lavish-axi:queued:" + key;
 const terminalStorageKey = "lavish-axi:terminal:" + key;
@@ -319,7 +323,7 @@ const TERMINAL_PREPARATION_TIMEOUT_MS = 5000;
 // answering), deliver those words without a snapshot instead of waiting forever.
 const SNAPSHOT_REQUEST_TIMEOUT_MS = 5000;
 const SEND_STALLED_COPY = `Still trying to send. Your feedback is saved in this tab. Keep this tab open while ${APP_NAME} catches up, and check that the server is running.`;
-const SEND_FAILED_COPY = `Could not send. Your feedback is still queued in this tab. Check that ${APP_NAME} is running, then click Send to Agent to retry.`;
+const SEND_FAILED_COPY = `Could not send. Your feedback is still queued in this tab. Check that ${APP_NAME} is running, then click ${HOSTED ? "Send comments" : "Send to Agent"} to retry.`;
 const TERMINAL_SEND_FAILED_COPY = `Could not send. Your terminal feedback is still queued in this tab. Check that ${APP_NAME} is running, then click Send & End to retry the same batch.`;
 const HEALTH_NO_ANSWER_TITLE = `${APP_NAME} did not answer.`;
 const HEALTH_NO_ANSWER_COPY = `${APP_NAME} did not answer the check, so this page cannot tell whether it is running. Try again in a moment.`;
@@ -864,6 +868,81 @@ function chatBubbleHtml(entry) {
   );
 }
 
+// slidewright: a hosted comment is a thread, not a bubble from "You": who wrote it and when, the
+// slide and element it is about, the replies, and the controls this person's access allows. The
+// server decides `mine` and `canResolve`; this only draws them, and every string is escaped.
+function hostedTimeHtml(iso) {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  const text = date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+  return '<time datetime="' + escapeHtml(date.toISOString()) + '">' + escapeHtml(text) + "</time>";
+}
+
+function hostedThreadHtml(entry) {
+  const thread = entry.hosted;
+  const id = escapeHtml(thread.comment_id);
+  const where = thread.slide_number ? "Slide " + thread.slide_number : "Removed slide";
+  const flag = thread.flagged
+    ? '<div class="hosted-flag">' +
+      (thread.anchor_state === "deleted"
+        ? "This slide has been removed from the deck."
+        : "This slide has changed since the comment was made.") +
+      "</div>"
+    : "";
+  const replies = (thread.replies || [])
+    .map(
+      (reply) =>
+        '<div class="hosted-reply" id="' +
+        escapeHtml(reply.reply_id) +
+        '"><div class="hosted-meta"><strong>' +
+        escapeHtml(reply.author) +
+        "</strong> " +
+        hostedTimeHtml(reply.at) +
+        '</div><div class="bubble-text">' +
+        escapeHtml(reply.text) +
+        "</div></div>",
+    )
+    .join("");
+  const resolution = thread.resolution
+    ? '<div class="hosted-note">Resolved by ' +
+      escapeHtml(thread.resolution.by) +
+      " " +
+      hostedTimeHtml(thread.resolution.at) +
+      (thread.resolution.note ? ": " + escapeHtml(thread.resolution.note) : "") +
+      "</div>"
+    : "";
+  const toggle = HOSTED.canResolve
+    ? '<button class="hosted-action" type="button" data-hosted-act="' +
+      (thread.status === "open" ? "resolve" : "reopen") +
+      '">' +
+      (thread.status === "open" ? "Resolve" : "Reopen") +
+      "</button>"
+    : "";
+  return (
+    '<div class="hosted-meta"><strong class="hosted-author">' +
+    escapeHtml(thread.author) +
+    "</strong> " +
+    hostedTimeHtml(entry.at) +
+    ' <span class="hosted-where">' +
+    escapeHtml(where) +
+    '</span> <span class="hosted-status ' +
+    escapeHtml(thread.status) +
+    '">' +
+    escapeHtml(thread.status) +
+    "</span></div>" +
+    flag +
+    anchorHtml(entry.anchor) +
+    userBubbleTextHtml(entry, entry.text) +
+    replies +
+    resolution +
+    '<div class="hosted-actions"><button class="hosted-action" type="button" data-hosted-act="reply-open">Reply</button>' +
+    toggle +
+    '</div><form class="hosted-reply-form" data-comment="' +
+    id +
+    '" hidden><textarea rows="2" maxlength="4000" aria-label="Reply" required></textarea><div class="hosted-reply-buttons"><button class="button" type="submit">Send reply</button><button class="hosted-action" type="button" data-hosted-act="reply-cancel">Cancel</button></div></form>'
+  );
+}
+
 function addChat(entry, shouldScroll = true) {
   if (!entry || typeof entry !== "object") return;
   const role = entry.role === "agent" ? "agent" : "user";
@@ -871,6 +950,14 @@ function addChat(entry, shouldScroll = true) {
   if (!text && !(role === "agent" ? entry.html : attachmentCount(entry) || entry.anchor)) return;
 
   const el = document.createElement("div");
+  if (HOSTED && entry.hosted) {
+    el.className = "bubble user hosted-thread" + (entry.hosted.mine ? " mine" : "");
+    el.dataset.comment = entry.hosted.comment_id;
+    el.innerHTML = hostedThreadHtml({ ...entry, text });
+    chatLog.appendChild(el);
+    if (shouldScroll) scrollElementIntoView(el);
+    return el;
+  }
   el.className = "bubble " + role;
   el.innerHTML = chatBubbleHtml({ ...entry, role, text });
   chatLog.appendChild(el);
@@ -995,12 +1082,14 @@ function syncChat(chat, revision) {
   }
   if (nextRevision !== null) chatRevision = nextRevision;
   displayedChat = nextChat.slice();
+  const replyDrafts = HOSTED ? takeHostedReplyDrafts() : null;
   for (const el of [...chatLog.querySelectorAll(".bubble.user,.bubble.agent:not(.agent-working)")]) {
     el.remove();
   }
 
   let lastChatBubble = null;
   for (const item of nextChat) lastChatBubble = addChat(item, false) || lastChatBubble;
+  if (replyDrafts) restoreHostedReplyDrafts(replyDrafts);
   if (workingBubble) chatLog.appendChild(workingBubble);
   // Handed-back drafts were written at the end of the conversation, and a rebuild re-appends the
   // whole transcript - so without this they end up above it, where the scroll below would leave
@@ -1043,6 +1132,7 @@ function setHandoffSuperseded(visible) {
 // after a deliberate stop is being told something false. An unnamed reason (SIGTERM, or any
 // caller that names none) claims neither.
 function chromeOutdatedCopy(reason) {
+  if (reason === "hosted-gone") return "This deck is no longer shared with you, or it has been removed.";
   if (reason === "upgrade") return `${APP_NAME} was updated. This page is running the previous version.`;
   if (reason === "local-build") {
     return `${APP_NAME} was restarted to pick up a local build. This page is running the copy the previous server sent.`;
@@ -1848,6 +1938,11 @@ async function submitQueuedOnce(submission, preserveFailureState = false) {
     return;
   }
   const body = { prompts: prompts.map(stripInternalPromptFields), domSnapshot: submission.domSnapshot };
+  // The comment anchors to the slide as it was in the version this page shows.
+  if (HOSTED) {
+    body.version = hostedVersion;
+    delete body.domSnapshot;
+  }
   if (shouldEndSession) body.endSession = true;
   let response;
   try {
@@ -1873,6 +1968,16 @@ async function submitQueuedOnce(submission, preserveFailureState = false) {
       operation: submission.terminal || submission,
     });
     throw error;
+  }
+  if (!response.ok && HOSTED && [400, 403, 404].includes(response.status)) {
+    // The app names why it refused (no slide on the note, no access any more); say so, since
+    // retrying the same note cannot succeed.
+    const detail = await response.json().catch(() => ({}));
+    showQueuedSendFailure(
+      "Not sent: " + String(detail.error || "the app refused this comment") + ". Remove the note to continue.",
+      { kind: "submission", operation: submission },
+    );
+    throw new Error("the app refused the queued comments");
   }
   if (!response.ok) {
     if (response.status === 413) {
@@ -2164,6 +2269,8 @@ function initializeLayoutGate() {
 // ---------------------------------------------------------------------------
 
 async function submitLayoutDiagnostics(pass) {
+  // A hosted deck is a published copy with no layout inbox; the page gate is off there too.
+  if (HOSTED) return { warnings: [] };
   const response = await fetch("/api/" + key + "/layout-diagnostics", {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -2182,7 +2289,7 @@ async function submitLayoutDiagnostics(pass) {
 }
 
 async function reportArtifactFailures(failures, loadToken = artifactLoadToken) {
-  if (loadToken !== artifactLoadToken) return;
+  if (loadToken !== artifactLoadToken || HOSTED) return;
   await fetch("/api/" + key + "/artifact-failures", {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -2784,6 +2891,7 @@ async function queueSelectedWarningFixes() {
 }
 
 async function refreshLayoutWarnings() {
+  if (HOSTED) return;
   try {
     const response = await fetch("/api/" + key + "/layout-warnings");
     if (!response.ok) return;
@@ -4378,7 +4486,129 @@ initializeLayoutGate();
 // WebSockets leave the browser's HTTP connection pool free for sends and artifact loads.
 const events = new Map();
 let eventReconnectDelayMs = 500;
+// slidewright: a hosted page asks the app for the deck's state on a timer instead of holding a
+// socket open (a hosting proxy may not pass one). Each answer carries the deck's version and
+// the whole comment list, so a new version reloads the frame and a new comment, reply or
+// resolve redraws the panel; an unsent annotation card is replayed after the reload like a
+// local one.
+const HOSTED_POLL_MS = 4000;
+let hostedVersion = HOSTED ? Number(HOSTED.version) || 0 : 0;
+async function pollHosted() {
+  let again = true;
+  try {
+    const response = await fetch(String(HOSTED.stateUrl), { cache: "no-store", credentials: "same-origin" });
+    if (response.status === 404) {
+      again = false;
+      setChromeOutdated(true, "hosted-gone");
+    } else if (response.ok) {
+      const state = await response.json();
+      liveEventFailures = 0;
+      unreachableDismissed = false;
+      if (unreachableBannerOwned) {
+        unreachableBannerOwned = false;
+        setChromeOutdated(false);
+      }
+      const version = Number(state.version);
+      if (Number.isSafeInteger(version) && version !== hostedVersion) {
+        hostedVersion = version;
+        resetFrame();
+      }
+      const revision = parseChatRevision(state.chat_revision);
+      if (revision !== null && revision !== chatRevision) syncChat(state.chat || [], revision);
+    } else {
+      liveEventFailures += 1;
+      noteLiveEventsUnreachable();
+    }
+  } catch {
+    liveEventFailures += 1;
+    noteLiveEventsUnreachable();
+  }
+  if (again) setTimeout(pollHosted, document.hidden ? HOSTED_POLL_MS * 4 : HOSTED_POLL_MS);
+}
+
+function takeHostedReplyDrafts() {
+  const drafts = new Map();
+  for (const form of chatLog.querySelectorAll(".hosted-reply-form")) {
+    const area = /** @type {HTMLTextAreaElement} */ (form.querySelector("textarea"));
+    if (!(/** @type {HTMLElement} */ (form).hidden))
+      drafts.set(/** @type {HTMLElement} */ (form).dataset.comment, area.value);
+  }
+  return drafts;
+}
+
+function restoreHostedReplyDrafts(drafts) {
+  for (const [comment, text] of drafts) {
+    const form = /** @type {HTMLFormElement | null} */ (
+      [...chatLog.querySelectorAll(".hosted-reply-form")].find(
+        (item) => /** @type {HTMLElement} */ (item).dataset.comment === comment,
+      )
+    );
+    if (!form) continue;
+    form.hidden = false;
+    /** @type {HTMLTextAreaElement} */ (form.querySelector("textarea")).value = text;
+  }
+}
+
+// One comment action: reply, resolve or reopen. The answer is the whole comment list again, so
+// the panel redraws from what the app holds, not from what this tab guessed.
+async function hostedAction(path, body) {
+  const response = await fetch(String(HOSTED.stateUrl).replace(/\/state$/, "") + path, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    showSendHint(String(data.error || "That did not work."), 5000, false);
+    return;
+  }
+  const revision = parseChatRevision(data.chat_revision);
+  if (revision !== null) syncChat(data.chat || [], revision);
+}
+
+chatLog.addEventListener("click", (event) => {
+  if (!HOSTED) return;
+  const button = /** @type {HTMLElement | null} */ (
+    /** @type {HTMLElement} */ (event.target).closest("[data-hosted-act]")
+  );
+  const bubble = /** @type {HTMLElement | null} */ (button?.closest(".hosted-thread"));
+  if (!button || !bubble) return;
+  const comment = String(bubble.dataset.comment);
+  const act = button.dataset.hostedAct;
+  const form = /** @type {HTMLFormElement | null} */ (bubble.querySelector(".hosted-reply-form"));
+  if (act === "reply-open" && form) {
+    form.hidden = false;
+    form.querySelector("textarea")?.focus();
+  } else if (act === "reply-cancel" && form) {
+    form.hidden = true;
+  } else if (act === "resolve" || act === "reopen") {
+    const control = /** @type {HTMLButtonElement} */ (/** @type {unknown} */ (button));
+    control.disabled = true;
+    hostedAction("/comments/" + encodeURIComponent(comment) + "/" + act, {}).finally(() => {
+      control.disabled = false;
+    });
+  }
+});
+
+chatLog.addEventListener("submit", (event) => {
+  if (!HOSTED) return;
+  event.preventDefault();
+  const form = /** @type {HTMLFormElement} */ (event.target);
+  const area = /** @type {HTMLTextAreaElement} */ (form.querySelector("textarea"));
+  const text = area.value.trim();
+  if (!text) return;
+  const send = /** @type {HTMLButtonElement} */ (form.querySelector('button[type="submit"]'));
+  send.disabled = true;
+  hostedAction("/comments/" + encodeURIComponent(String(form.dataset.comment)) + "/replies", { text }).finally(() => {
+    send.disabled = false;
+  });
+});
+
 function connectLiveEvents() {
+  if (HOSTED) {
+    setTimeout(pollHosted, HOSTED_POLL_MS);
+    return;
+  }
   const protocol = location.protocol === "https:" ? "wss:" : "ws:";
   const socket = new WebSocket(protocol + "//" + location.host + "/events/" + encodeURIComponent(key));
   socket.addEventListener("open", () => {

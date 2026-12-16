@@ -174,3 +174,22 @@ test("a filled toolbar button keeps its label readable under the pointer", async
     "the filled rule comes after, so it wins",
   );
 });
+
+// The hosting app shows the review build without its edit tools. Intent: the task's words ("the
+// page makes no edits of its own: no instant edits (text, move, skip, motion)").
+test("buildReviewHtml with viewOnly keeps the slides and notes but adds no add bars, toolbars or edit stamps", () => {
+  const slide = `<html><head></head><body>
+  <div class="slide" id="slide-1" data-slide-index="1" data-slide-id="aaaa1111"><h2>One</h2><p>Body</p><div class="speaker-notes">Say hello</div></div>
+</body></html>`;
+  const edit = cheerio.load(buildReviewHtml(slide));
+  const view = cheerio.load(buildReviewHtml(slide, { viewOnly: true }));
+
+  assert.equal(view(".slide").length, 1);
+  assert.equal(view(".ls-notes").text().includes("Say hello"), true, "notes are still shown");
+  assert.equal(edit(".ls-add-slide").length, 1, "the editing build has its add bar");
+  assert.equal(view(".ls-add-slide").length, 0);
+  // Whatever the editing build adds beyond the add bar and the slide's own markup is an edit tool.
+  assert.notEqual(edit("[data-lavish-action]").length, 0, "the editing build has controls to leave out");
+  assert.equal(view("[data-lavish-action]").length, 0);
+  assert.equal(view("[data-node-id]").length, 0);
+});

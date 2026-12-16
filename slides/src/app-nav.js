@@ -104,18 +104,29 @@ export function deckNavContext(file) {
  * @param {{
  *   active: "library" | "designs" | "edit" | "present" | "history",
  *   deck?: { id: string, title: string, design?: { id: string, title: string, href: string } | null } | null,
- * }} options
+ *   localOnly?: string[],
+ *   presentWindow?: boolean,
+ * }} options `localOnly` names pages the hosting app does not have; they render disabled, whatever
+ *   DECK_PAGES says. `presentWindow: false` leaves out the inline script that opens
+ *   Present on another screen, for a page whose policy allows no inline script.
  */
-export function appBarStartHtml({ active, deck = null }) {
+export function appBarStartHtml({ active, deck = null, localOnly = [], presentWindow = true }) {
   const items = NAV_ITEMS.map(({ page, label, hint }) => {
     const current = page === active;
-    const href = APP_PAGES[page] ?? (deck && DECK_PAGES[page] ? deckPageUrl(deck.id, page) : "");
+    const hereOnly = localOnly.includes(page);
+    const href = hereOnly ? "" : (APP_PAGES[page] ?? (deck && DECK_PAGES[page] ? deckPageUrl(deck.id, page) : ""));
     const content = `${NAV_ICONS[page]}<span class="app-nav-label">${label}</span>`;
     const attrs = `class="app-nav-item${current ? " is-current" : ""}" data-app-nav="${page}"`;
     if (current)
       return `<a ${attrs} href="${href || "#"}" aria-current="page" title="${escapeHtml(hint)}">${content}</a>`;
     if (!href) {
-      const why = page === "library" ? hint : deck ? `${label} is coming soon` : "Open a deck from the library first";
+      const why = hereOnly
+        ? `${label} is in your local ${APP_NAME}, not in the hosting app`
+        : page === "library"
+          ? hint
+          : deck
+            ? `${label} is coming soon`
+            : "Open a deck from the library first";
       return `<span ${attrs} aria-disabled="true" title="${escapeHtml(why)}">${content}</span>`;
     }
     return `<a ${attrs} href="${href}" title="${escapeHtml(hint)}">${content}</a>`;
@@ -129,5 +140,5 @@ export function appBarStartHtml({ active, deck = null }) {
   const title = deck
     ? `<span class="app-deck-title" title="${escapeHtml(deck.title)}">${escapeHtml(deck.title)}</span>${designChip}`
     : "";
-  return `<a class="brand" href="/" title="${escapeHtml(APP_NAME)} library"><img class="brand-logo" src="data:image/svg+xml,${APP_MARK_SVG}" alt="" width="22" height="22"><span class="brand-mark">${escapeHtml(APP_NAME)}</span></a><nav class="app-nav" aria-label="${escapeHtml(APP_NAME)}">${items}</nav>${title}${PRESENT_WINDOW_SCRIPT}`;
+  return `<a class="brand" href="/" title="${escapeHtml(APP_NAME)} library"><img class="brand-logo" src="data:image/svg+xml,${APP_MARK_SVG}" alt="" width="22" height="22"><span class="brand-mark">${escapeHtml(APP_NAME)}</span></a><nav class="app-nav" aria-label="${escapeHtml(APP_NAME)}">${items}</nav>${title}${presentWindow ? PRESENT_WINDOW_SCRIPT : ""}`;
 }

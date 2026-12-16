@@ -78,10 +78,12 @@ export function speakerNotesFor($, slideEl) {
  * notes maps back to its slide.
  * Slides with a `data-slide-id` also get the slide toolbar and text-edit stamps (review-tools.js).
  * `deckDir` is the deck folder, whose deck.json motion setting the toolbar's motion controls read.
+ * `viewOnly` builds the page the hosting app shows: the same frame and notes panels, but no slide
+ * toolbars, text-edit stamps or add bars, because a hosted deck changes only through its MCP tools.
  * @param {string} html
- * @param {{ deckDir?: string }} [options]
+ * @param {{ deckDir?: string, viewOnly?: boolean }} [options]
  */
-export function buildReviewHtml(html, { deckDir } = {}) {
+export function buildReviewHtml(html, { deckDir, viewOnly = false } = {}) {
   const $ = cheerio.load(html);
 
   // Inject the style block once, before the first .slide (or into <head> if present).
@@ -104,7 +106,9 @@ export function buildReviewHtml(html, { deckDir } = {}) {
     // it stays with the slide when the Edit page moves it before the round is sent.
     const slideId = slideElement.attribs["data-slide-id"];
     const owner = (part) => (slideId ? ` data-ls-slide="${slideId}" data-ls-part="${part}"` : "");
-    const addZone = `<div class="ls-add-slide" id="add-after-${slideIndex}" data-add-after="${slideIndex}"${owner("add-after")}>+ Add a slide here</div>`;
+    const addZone = viewOnly
+      ? ""
+      : `<div class="ls-add-slide" id="add-after-${slideIndex}" data-add-after="${slideIndex}"${owner("add-after")}>+ Add a slide here</div>`;
     const notes = speakerNotesFor($, slideEl);
     const notesHtml = notes ? (notes.html() ?? "").trim() : "";
     const body = notesHtml || '<p class="ls-notes-empty">No speaker notes yet</p>';
@@ -113,7 +117,7 @@ export function buildReviewHtml(html, { deckDir } = {}) {
     const anchor = notes && slideEl.find(".speaker-notes").length === 0 ? notes : slideEl;
     anchor.after(notesPanel + addZone);
   });
-  addReviewTools($, { motion: deckMotion(deckDir) });
+  if (!viewOnly) addReviewTools($, { motion: deckMotion(deckDir) });
 
   return $.html();
 }
