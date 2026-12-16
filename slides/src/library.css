@@ -453,3 +453,15 @@ a.deck-action {
 #newForm .np-styles[hidden] {
   display: none;
 }
+
+.library-hosted {
+  margin-top: var(--space-16);
+}
+.library-section {
+  margin: 0 0 var(--space-6);
+  font-size: var(--text-md);
+  font-weight: var(--w-semi);
+}
+.library-hosted .library-roots:empty {
+  display: none;
+}

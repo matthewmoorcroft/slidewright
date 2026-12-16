@@ -2,7 +2,7 @@
 //
 //   GET  /                          the library page
 //   GET  /library.js, /library.css  its client script and styles
-//   GET  /api/library               decks, roots and design packs
+//   GET  /api/library               decks, roots and design packs, and the hosted decks you can see
 //   GET  /library/thumb/:id         slide 1 of a deck as a script-free document, for the card
 //   GET  /library/files/:id/<path>  a deck's own files (theme, images), confined to its folder
 //   POST /api/library/new           create a deck in the default root (same as `deck new`): starter
@@ -49,6 +49,7 @@ import {
   registerDeckForFile,
   thumbnailHtml,
 } from "./library.js";
+import { createHostedLibrary } from "./hosted/library.js";
 import { deleteForever, listTrash, purgeTrashQuietly, restoreDeck, TRASH_DAYS, trashDeck } from "./trash.js";
 import { canonicalFile, sessionKey } from "../../src/session-store.js";
 
@@ -108,6 +109,7 @@ ${EXPORT_PANEL_SCRIPT}
 <div class="library-tools"><input class="library-search" id="search" type="search" placeholder="Search decks" aria-label="Search decks" autocomplete="off"><span class="library-count" id="deckCount" role="status" aria-live="polite"></span><a class="deck-link library-trash-link" id="trashLink" href="/trash">Trash</a></div>
 <div class="library-grid" id="decks"></div>
 <div class="library-empty" id="empty" hidden></div>
+<section class="library-hosted" id="hostedSection" aria-labelledby="hostedTitle" hidden><h2 class="library-section" id="hostedTitle">Hosted decks</h2><p class="library-roots" id="hostedNote"></p><div class="library-grid" id="hostedDecks"></div></section>
 <p class="library-roots" id="roots"></p>
 </main>
 <div class="share-overlay" id="newDialog" role="dialog" aria-modal="true" aria-labelledby="newTitle" hidden><form class="share-card library-new-card" id="newForm"><div class="share-head"><div><div class="share-kicker">From a design pack</div><h2 id="newTitle">New deck</h2></div>${CLOSE_BUTTON}</div><fieldset class="np-start" id="newStart" role="radiogroup" aria-label="Start from"><legend>Start from</legend>${NEW_DECK_STARTS.map(({ value, label, hint }, i) => `<label class="np-start-option"><input type="radio" name="start" value="${value}"${i === 0 ? " checked" : ""}><span class="np-start-label">${escapeHtml(label)}</span><span class="np-start-hint">${escapeHtml(hint)}</span></label>`).join("")}</fieldset><div class="share-grid"><label>Name<input id="newName" name="name" required maxlength="80" placeholder="quarterly-review" autocomplete="off"></label><label>Title<input id="newDeckTitle" name="title" maxlength="200" placeholder="Shown on the cover slide" autocomplete="off"></label></div><div class="share-grid np-section" id="newPromptFields" data-start="prompt" hidden><label class="np-wide">What is the deck about?<textarea id="newAbout" name="about" rows="2" maxlength="600" placeholder="One or two lines: the subject and the point the deck makes"></textarea></label><label>Who will be in the room?<input id="newAudience" name="audience" maxlength="300" placeholder="Optional: who it is for" autocomplete="off"></label><label>How long should it be?<select id="newLength" name="length"><option value="">Let the agent decide</option>${Object.entries(
@@ -243,11 +245,22 @@ function readUploadBody(req, maxBytes) {
  *   openPath?: (target: string) => Promise<unknown>,
  *   now?: () => number,
  *   google?: { fetchImpl?: typeof fetch, mintToken?: () => Promise<string> },
+ *   hostedLibrary?: ReturnType<typeof createHostedLibrary>,
  * }} options
  */
 export function mountLibrary(
   app,
-  { stateDir, env = process.env, isSameOrigin, resolveAsset, openSession, openPath, now = Date.now, google = {} },
+  {
+    stateDir,
+    env = process.env,
+    isSameOrigin,
+    resolveAsset,
+    openSession,
+    openPath,
+    now = Date.now,
+    google = {},
+    hostedLibrary = createHostedLibrary({ env, now }),
+  },
 ) {
   // A deck deleted 30 days ago or more goes when the server starts.
   purgeTrashQuietly({ stateDir, now: now() });
@@ -322,7 +335,7 @@ export function mountLibrary(
     }
   });
 
-  app.get("/api/library", (_req, res) => {
+  app.get("/api/library", async (_req, res) => {
     try {
       // Listing the trash purges it; the count labels the library's Trash link.
       const trash = listTrash({ stateDir, now: now() }).length;
@@ -335,6 +348,8 @@ export function mountLibrary(
         // Which deck pages exist, so a card links to them instead of a fallback.
         pages: DECK_PAGES,
         trash,
+        // Decks in the hosting app, when this computer is set up to reach one.
+        hosted: await hostedLibrary(),
       });
     } catch (error) {
       sendError(res, error);
