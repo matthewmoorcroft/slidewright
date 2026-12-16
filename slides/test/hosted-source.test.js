@@ -457,3 +457,101 @@ test("changes on a deck whose source is a local folder are refused", async () =>
   await assert.rejects(skip(store, ANNA, a), /local folder/);
   await assert.rejects(store.restoreVersion({ caller: ANNA, deck: ID, version: 1 }), /local folder/);
 });
+
+/** Rewrite a published deck as an earlier build stored it: `v<n>/` holding every file, no files.json, no dir in the record. */
+async function toOldLayout(files) {
+  const base = `decks/${ID}`;
+  const walk = async (folder) => {
+    const found = [];
+    for (const name of await files.list(folder)) {
+      const bytes = await files.read(`${folder}/${name}`);
+      if (bytes) found.push([`${folder}/${name}`, bytes]);
+      else found.push(...(await walk(`${folder}/${name}`)));
+    }
+    return found;
+  };
+  const meta = JSON.parse((await files.read(`${base}/meta.json`)).toString());
+  for (const record of meta.versions) {
+    for (const [file, bytes] of await walk(`${base}/${record.dir}`)) {
+      const relative = file.slice(`${base}/${record.dir}/`.length);
+      if (relative !== "files.json") await files.write(`${base}/v${record.version}/${relative}`, bytes);
+    }
+    await files.remove(`${base}/${record.dir}`);
+    delete record.dir;
+  }
+  await files.write(`${base}/meta.json`, Buffer.from(JSON.stringify(meta)));
+}
+
+test("a deck stored by an earlier build, one folder per version with no file list, still loads and takes new changes", async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "hosted-old-"));
+  try {
+    for (const files of [memoryFiles(), folderFiles(dir)]) {
+      const store = createDeckStore(files, { now: tick });
+      await store.publish({ caller: OWNER, id: ID, files: deckFiles(), grants: GRANTS, adopt: true });
+      await toOldLayout(files);
+
+      const reloaded = createDeckStore(files, { now: tick });
+      assert.equal(await reloaded.load(), 1);
+      assert.equal((await reloaded.readFile(VIEWER, ID, "theme/theme.css")).toString(), "body.deck{color:#222}");
+      assert.equal(slidesOf(reloaded).length, 17);
+      const done = await skip(reloaded, ANNA, slidesOf(reloaded)[0]);
+      assert.equal(done.version, 2);
+      assert.equal((await reloaded.readFile(VIEWER, ID, "assets/logo.svg")).toString().includes("<svg"), true);
+      await files.remove(`decks/${ID}`);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("adopting an existing review copy needs manage, so an editor cannot take its source from the owner", async () => {
+  const store = createDeckStore(memoryFiles(), { now: tick });
+  await store.publish({ caller: OWNER, id: ID, files: deckFiles(), grants: GRANTS });
+  await assert.rejects(store.publish({ caller: ANNA, id: ID, files: deckFiles(), adopt: true }), /needs CAN_MANAGE/);
+  assert.equal(store.manifest(OWNER, ID).source, "local");
+  await store.publish({ caller: OWNER, id: ID, files: deckFiles(), adopt: true });
+  assert.equal(store.manifest(OWNER, ID).source, "hosted");
+});
+
+test("the agent that holds a claim renews it by claiming again, so work past two hours is not taken over", async () => {
+  let at = Date.UTC(2026, 11, 14, 12, 0, 0);
+  const store = createDeckStore(memoryFiles(), { now: () => new Date(at) });
+  await store.publish({ caller: OWNER, id: ID, files: deckFiles(), grants: GRANTS, adopt: true });
+  const comment = await store.addComment({ caller: VIEWER, deck: ID, slide: slidesOf(store)[0].slide_id, text: "Fix" });
+  await store.claimComment({ caller: ANNA, deck: ID, comment_id: comment.comment_id, agent: "Claude Code" });
+  at += 90 * 60 * 1000;
+  const renewed = await store.claimComment({ caller: ANNA, deck: ID, comment_id: comment.comment_id });
+  assert.equal(renewed.claim.signed, "anna@example.com's agent (Claude Code)", "the agent's name is kept");
+  at += 90 * 60 * 1000;
+  await assert.rejects(
+    store.claimComment({ caller: BEN, deck: ID, comment_id: comment.comment_id }),
+    /anna@example.com/,
+    "three hours after the first claim, but 90 minutes after the renewal",
+  );
+});
+
+test("motion in apply_ops changes deck.json's switch the way the local command does, and a repeat changes nothing", async () => {
+  const { store } = await adopted();
+  const motion = (enabled) => [{ n: 1, target: { type: "deck-op", op: "motion", enabled } }];
+  const run = (enabled) =>
+    store.change({
+      caller: ANNA,
+      deck: ID,
+      action: "apply_ops",
+      note: "Motion",
+      produce: applyOpsProducer(motion(enabled)),
+    });
+  assert.equal((await run(false)).version, 2);
+  const config = JSON.parse((await store.workingCopy(ANNA, ID).readFile("deck.json"))?.toString() ?? "{}");
+  assert.equal(config.motion?.enabled, false);
+  assert.equal((await run(false)).unchanged, true);
+  await assert.rejects(
+    store.change({
+      caller: ANNA,
+      deck: ID,
+      action: "apply_ops",
+      produce: applyOpsProducer([{ n: 1, target: { type: "deck-op", op: "motion", enabled: "yes" } }]),
+    }),
+    /motion needs enabled true or false/,
+  );
+});

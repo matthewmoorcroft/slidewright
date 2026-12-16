@@ -6,10 +6,11 @@
 // that changes whenever its bytes do (an ETag on a volume), `readTagged` returns it, and
 // `writeIf(path, bytes, expected)` writes only while the path still has that tag, or does not
 // exist when `expected` is null. A write that finds something else throws a PreconditionFailed:
-// that is how a second instance, or the old version of the app during a rolling deploy, is
-// refused instead of overwriting a deck.
+// that is how a second instance running this code is refused instead of overwriting a deck (an
+// older build writes the record unconditionally, so during a rolling deploy it must stop before
+// the new one writes).
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 /**
@@ -119,7 +120,9 @@ export function folderFiles(root) {
     queue = run.catch(() => {});
     return run;
   };
-  const readBytes = (file) => (existsSync(full(file)) ? readFileSync(full(file)) : null);
+  // A folder reads as no file, as in a store with only keys: the store walks folders by trying a read.
+  const readBytes = (file) =>
+    existsSync(full(file)) && statSync(full(file)).isFile() ? readFileSync(full(file)) : null;
   const writeBytes = (file, bytes) => {
     mkdirSync(path.dirname(full(file)), { recursive: true });
     const temp = `${full(file)}.tmp-${process.pid}`;

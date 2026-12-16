@@ -6,8 +6,9 @@
 //   decks/<id>/meta.json          title, owner, grants, open_to_app, source, versions. It is the
 //                                 commit point: a version counts once the record naming it is
 //                                 written, with a conditional write against the tag it was read
-//                                 at, so a second instance or an old instance during a rolling
-//                                 deploy is refused, never overwritten (see files.js). A write that
+//                                 at, so a second instance running this code is refused, never
+//                                 overwritten (see files.js); an instance of an older build writes
+//                                 the record unconditionally, so it must stop first. A write that
 //                                 fails part way leaves the previous version current. A removed
 //                                 deck's record gains removed_at before anything else is deleted,
 //                                 so a removal that fails part way still hides the deck and finishes
@@ -530,6 +531,12 @@ export function createDeckStore(files, { now = () => new Date(), maxEvents = COM
             ["Read it with `deck hosted pull`, and change it with the app's apply_ops and write_slide tools"],
           );
         }
+        if (existing && adopt && !can(caller, existing, "manage")) {
+          throw new AxiError(
+            "Making the app a deck's source needs CAN_MANAGE on this deck: its owner's folder stops being the source",
+            "FORBIDDEN",
+          );
+        }
         if (existing && grants.length && !can(caller, existing, "manage")) {
           throw new AxiError("Changing who has access needs CAN_MANAGE on this deck", "FORBIDDEN");
         }
@@ -864,8 +871,8 @@ export function createDeckStore(files, { now = () => new Date(), maxEvents = COM
 
     /**
      * Take a comment up: it is marked as being worked on and signed with whose agent took it
-     * (`agent` is the agent's own name, optional). Taking it again as the same person changes
-     * nothing; a comment another person's agent holds is refused until that claim goes stale.
+     * (`agent` is the agent's own name, optional). Taking it again as the same person renews the
+     * claim's time; a comment another person's agent holds is refused until that claim goes stale.
      * Needs CAN_EDIT.
      * @param {{ caller: { principal: string } | null, deck: string, comment_id: string, agent?: string }} request
      */
@@ -876,15 +883,16 @@ export function createDeckStore(files, { now = () => new Date(), maxEvents = COM
         if (thread.status === "resolved") {
           throw new AxiError(`Comment ${thread.comment_id} is already resolved`, "VALIDATION_ERROR");
         }
-        if (thread.claim && writtenBy({ author: thread.claim.by }, caller.principal)) return describe(entry, thread);
-        if (thread.claim && now().getTime() - Date.parse(thread.claim.at) < CLAIM_STALE_MS) {
+        const own = thread.claim && writtenBy({ author: thread.claim.by }, caller.principal);
+        if (thread.claim && !own && now().getTime() - Date.parse(thread.claim.at) < CLAIM_STALE_MS) {
           throw new AxiError(
             `Comment ${thread.comment_id} is being worked on by ${thread.claim.signed} since ${thread.claim.at}`,
             "CONFLICT",
             ["Leave it to them; a claim can be taken over after two hours"],
           );
         }
-        const label = cleanAgentLabel(agent);
+        // The holder claiming again renews the claim, so work that runs past two hours is not taken over.
+        const label = cleanAgentLabel(agent) ?? (own ? thread.claim.agent : undefined);
         await append(entry, "claim", caller, { comment_id: thread.comment_id, ...(label ? { agent: label } : {}) });
         return describe(entry, threadOf(entry, thread.comment_id));
       });

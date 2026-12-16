@@ -32,6 +32,7 @@ import { parseArgs } from "../args.js";
 import { DECK_FILE, DECK_HTML, EXPORTS_DIR, ROUNDS_DIR, SNAPSHOTS_DIR, readDeckConfig } from "../deck-config.js";
 import { DECK_COMMAND, HOSTED_TOKEN_COMMAND_ENV, HOSTED_URL_ENV } from "../identity.js";
 import { buildSplitDeck, isSplitDeck, readDeckSource, slidesDirFor } from "../slide-files.js";
+import { runSplit } from "../split-commands.js";
 import { stampSlideIds } from "../slide-ids.js";
 import { takeSnapshot } from "../snapshots.js";
 import { editDeckJson } from "../rules-commands.js";
@@ -216,8 +217,51 @@ function localDeckSha(deckDir) {
   }
 }
 
-function writeSync(deckDir, state) {
+/** deck.json without the two fields that differ between a folder and the app's copy. */
+function deckJsonSha(bytes) {
+  const raw = JSON.parse(bytes.toString("utf8"));
+  delete raw.slides;
+  delete raw.hosted;
+  return sha256(Buffer.from(JSON.stringify(raw)));
+}
+
+/** Record what this folder now holds from the app, for the next pull's check for local changes. */
+function writeSync(deckDir, { url, id, version, files }) {
+  const state = {
+    url,
+    id,
+    version,
+    files,
+    deck_sha: localDeckSha(deckDir),
+    deck_json_sha: deckJsonSha(readFileSync(path.join(deckDir, DECK_FILE))),
+  };
   writeFileSync(path.join(deckDir, SYNC_FILE), `${JSON.stringify(state, null, 2)}\n`);
+}
+
+/**
+ * The published files this folder holds differently from what it last got from the app, and the
+ * app does not hold either: work a pull would replace. deck.html and deck.json are compared as
+ * documents, because a folder legitimately differs from the app's copy there (a split deck's
+ * build, the `hosted` field, the slide-file order).
+ */
+function localChanges(deckDir, state, manifest) {
+  const hostedSha = new Map(manifest.files.map((file) => [file.path, file.sha256]));
+  const changed = [];
+  for (const [file, recorded] of Object.entries(state.files ?? {})) {
+    const local = path.join(deckDir, ...file.split("/"));
+    const bytes = existsSync(local) && lstatSync(local).isFile() ? readFileSync(local) : null;
+    if (file === DECK_HTML) {
+      const now = localDeckSha(deckDir);
+      if (now !== state.deck_sha && now !== hostedSha.get(file)) changed.push(file);
+    } else if (file === DECK_FILE) {
+      if (!bytes || (deckJsonSha(bytes) !== state.deck_json_sha && sha256(bytes) !== hostedSha.get(file))) {
+        changed.push(file);
+      }
+    } else if (!bytes || (sha256(bytes) !== recorded && sha256(bytes) !== hostedSha.get(file))) {
+      changed.push(file);
+    }
+  }
+  return changed;
 }
 
 /** deck.json as the app holds it: no slide-file order, because the app's copy is one deck.html. */
@@ -285,7 +329,6 @@ async function adopt(positional, flags, { fetchImpl, token }) {
     id,
     version: result.version,
     files: Object.fromEntries(published.map((file) => [file.path, sha256(file.bytes)])),
-    deck_sha: localDeckSha(deckDir),
   });
   return {
     adopted: result,
@@ -327,11 +370,12 @@ async function pull(positional, flags, switches, { fetchImpl, token }) {
   const nowSha = hasDeck ? localDeckSha(deckDir) : null;
   const behind = !state || state.version !== manifest.version || nowSha !== state.deck_sha;
   if (!behind) return { deck: deckDir, hosted: { url, id }, version: manifest.version, status: "up to date" };
-  if (hasDeck && (!state || nowSha !== state.deck_sha) && !switches.force) {
+  if (hasDeck && !switches.force) {
     const hostedDeck = manifest.files.find((file) => file.path === DECK_HTML);
-    if (nowSha !== hostedDeck?.sha256) {
+    const changed = state ? localChanges(deckDir, state, manifest) : nowSha === hostedDeck?.sha256 ? [] : [DECK_HTML];
+    if (changed.length) {
       throw new AxiError(
-        "This folder has changes the app does not have, and pulling would replace them",
+        `This folder has changes the app does not have (${changed.join(", ")}), and pulling would replace them`,
         "VALIDATION_ERROR",
         [
           "Send them to the app first with the apply_ops or write_slide tools, or pull with --force (a snapshot is taken first)",
@@ -367,34 +411,38 @@ async function pull(positional, flags, switches, { fetchImpl, token }) {
     snapshot = taken.skipped ? taken.unchanged_since : taken.id;
   }
   const wasSplit = isSplitDeck(deckDir);
+  const redeck = downloads.some((file) => file.path === DECK_HTML);
   for (const file of downloads) {
     mkdirSync(path.dirname(file.local), { recursive: true });
     const temp = `${file.local}.pull-${process.pid}`;
     writeFileSync(temp, file.bytes);
     renameSync(temp, file.local);
   }
-  // Published files this folder has and the app no longer does.
+  // Only files this folder got from the app and the app has since dropped: a file added here
+  // since is the author's own and stays.
   const wanted = new Set(manifest.files.map((file) => file.path));
   const removed = [];
-  if (hasDeck) {
-    for (const file of collectDeckFiles(deckDir).files) {
-      if (wanted.has(file.path)) continue;
-      rmSync(path.join(deckDir, ...file.path.split("/")), { force: true });
-      removed.push(file.path);
-    }
+  for (const file of Object.keys(state?.files ?? {})) {
+    if (wanted.has(file)) continue;
+    rmSync(path.join(deckDir, ...file.split("/")), { force: true });
+    removed.push(file);
   }
-  if (wasSplit) rmSync(slidesDirFor(deckDir), { recursive: true, force: true });
+  const resplit = wasSplit && redeck;
   editDeckJson(deckDir, (raw) => {
     raw.hosted = { url, id };
-    delete raw.slides;
+    if (resplit) delete raw.slides;
     return { write: true };
   });
+  // A split deck keeps its slide files as the source: they are made again from the pulled deck.
+  if (resplit) {
+    rmSync(slidesDirFor(deckDir), { recursive: true, force: true });
+    runSplit([deckDir]);
+  }
   writeSync(deckDir, {
     url,
     id,
     version: manifest.version,
     files: Object.fromEntries(manifest.files.map((file) => [file.path, file.sha256])),
-    deck_sha: localDeckSha(deckDir),
   });
   return {
     deck: deckDir,
@@ -404,7 +452,7 @@ async function pull(positional, flags, switches, { fetchImpl, token }) {
     written: downloads.map((file) => file.path),
     removed,
     ...(snapshot ? { snapshot } : {}),
-    ...(wasSplit ? { converted_to_single_file: "slides/ was removed: the app's deck.html is the source now" } : {}),
+    ...(resplit ? { slides_rebuilt: "slides/ was made again from the app's deck.html" } : {}),
   };
 }
 

@@ -297,7 +297,7 @@ test("a deck whose source is the folder behaves as before: publish works, and th
   assert.match(pull.stderr + pull.stdout, /review copy/);
 });
 
-test("adopting a deck split into slide files, then pulling, leaves one deck.html", async () => {
+test("a split working copy stays split after a pull, and its slide files hold the app's newest slides", async () => {
   const split = freshDeck("split-deck");
   assert.equal((await cli(OWNER, ["deck", "theme", split])).status, 0);
   assert.equal((await cli(OWNER, ["deck", "split", split])).status, 0);
@@ -313,12 +313,71 @@ test("adopting a deck split into slide files, then pulling, leaves one deck.html
   });
   const pulled = await cli(OWNER, ["deck", "hosted", "pull", split]);
   assert.equal(pulled.status, 0, pulled.stderr + pulled.stdout);
-  assert.ok(pulled.value.converted_to_single_file);
-  assert.equal(existsSync(path.join(split, "slides")), false);
-  assert.equal(JSON.parse(readFileSync(path.join(split, "deck.json"), "utf8")).slides, undefined);
-  assert.equal(readFileSync(path.join(split, "deck.html"), "utf8").match(/data-slide-id=/g).length, 17);
+  assert.ok(pulled.value.slides_rebuilt);
+  const config = JSON.parse(readFileSync(path.join(split, "deck.json"), "utf8"));
+  assert.equal(config.slides.length, 17, "deck.json lists the slide files again");
+  assert.deepEqual(config.hosted, { url, id: "split-journey" });
+  const files = new Set(readdirSync(path.join(split, "slides")));
   assert.ok(
-    readdirSync(path.join(split, "snapshots")).length > 0,
-    "the split deck was snapshotted before it was replaced",
+    slides.every((slide) => files.has(`${slide.slide_id}.html`)),
+    "every slide has its file again",
   );
+  const first = readFileSync(path.join(split, "slides", `${slides[0].slide_id}.html`), "utf8");
+  const app = await tool(OWNER, "read_deck", { deck: "split-journey", slides: [slides[0].slide_id] });
+  assert.equal(first.includes("data-skip"), app.slides[0].html.includes("data-skip"));
+  assert.ok(app.slides[0].html.includes("data-skip"), "the app's slide is skipped");
+  assert.ok(readdirSync(path.join(split, "snapshots")).length > 0, "the folder was snapshotted before it was replaced");
+  assert.equal((await cli(OWNER, ["deck", "hosted", "pull", split])).value.status, "up to date");
+});
+
+test("a pull keeps files added here, and refuses to replace a changed deck.json or asset without --force", async () => {
+  const dir = freshDeck("keeper-deck");
+  assert.equal((await cli(OWNER, ["deck", "theme", dir])).status, 0);
+  writeFileSync(path.join(dir, "logo.svg"), "<svg xmlns='http://www.w3.org/2000/svg'/>");
+  assert.equal((await cli(OWNER, ["deck", "hosted", "adopt", dir, "--id", "keeper"])).status, 0);
+  const { slides } = await tool(OWNER, "read_deck", { deck: "keeper", include_html: false });
+  const first = await tool(OWNER, "apply_ops", {
+    deck: "keeper",
+    items: [{ type: "slide-op", op: "skip", slide_id: slides[1].slide_id, skip: true }],
+    base: { [slides[1].slide_id]: slides[1].hash },
+  });
+  assert.ok(!first.error);
+
+  // A file added here after adopt is the author's own and is still there after a pull.
+  writeFileSync(path.join(dir, "notes-to-self.md"), "remember the demo");
+  const pulled = await cli(OWNER, ["deck", "hosted", "pull", dir]);
+  assert.equal(pulled.status, 0, pulled.stderr + pulled.stdout);
+  assert.equal(readFileSync(path.join(dir, "notes-to-self.md"), "utf8"), "remember the demo");
+  assert.ok(existsSync(path.join(dir, "logo.svg")), "a file the app still holds is kept");
+
+  // A change to an asset alone, with the deck untouched, is refused and kept.
+  const next = await tool(OWNER, "apply_ops", {
+    deck: "keeper",
+    items: [{ type: "slide-op", op: "skip", slide_id: slides[2].slide_id, skip: true }],
+    base: { [slides[2].slide_id]: slides[2].hash },
+  });
+  assert.ok(!next.error);
+  writeFileSync(path.join(dir, "logo.svg"), "<svg xmlns='http://www.w3.org/2000/svg' id='mine'/>");
+  const refusedAsset = await cli(OWNER, ["deck", "hosted", "pull", dir]);
+  assert.notEqual(refusedAsset.status, 0);
+  assert.match(refusedAsset.stderr + refusedAsset.stdout, /logo\.svg/);
+  assert.match(readFileSync(path.join(dir, "logo.svg"), "utf8"), /mine/);
+
+  // So is a change to deck.json alone.
+  assert.equal((await cli(OWNER, ["deck", "hosted", "pull", dir, "--force"])).status, 0);
+  const config = JSON.parse(readFileSync(path.join(dir, "deck.json"), "utf8"));
+  writeFileSync(path.join(dir, "deck.json"), JSON.stringify({ ...config, title: "Renamed here" }, null, 2));
+  await tool(OWNER, "apply_ops", {
+    deck: "keeper",
+    items: [{ type: "slide-op", op: "skip", slide_id: slides[3].slide_id, skip: true }],
+    base: { [slides[3].slide_id]: slides[3].hash },
+  });
+  const refusedConfig = await cli(OWNER, ["deck", "hosted", "pull", dir]);
+  assert.notEqual(refusedConfig.status, 0);
+  assert.match(refusedConfig.stderr + refusedConfig.stdout, /deck\.json/);
+  assert.equal(JSON.parse(readFileSync(path.join(dir, "deck.json"), "utf8")).title, "Renamed here");
+
+  // --force replaces them, and still leaves the author's own file.
+  assert.equal((await cli(OWNER, ["deck", "hosted", "pull", dir, "--force"])).status, 0);
+  assert.ok(existsSync(path.join(dir, "notes-to-self.md")));
 });
