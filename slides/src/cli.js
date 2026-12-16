@@ -315,14 +315,31 @@ Export and import (the app's Export menu on Edit and each library card does the 
                                    do not carry over: the result and import-report.md list them per
                                    slide, with their text, to rebuild in the first round
 
-Hosted review (a hosting app holds a published copy; the deck's source stays here):
+Hosted decks (a hosting app holds the deck for review, and can hold its source):
+  A deck's source is either this folder (deck.json has no "hosted" field) or the app (deck.json
+  "hosted": { url, id }, after \`hosted adopt\`), whose newest version is the deck.
+  hosted adopt <deck> [--url <app>] [--id <id>] [--grant <person>=view|edit|manage,…] [--title "T"]
+                                   Publish the deck and make the app hold its newest version, with
+                                   your own token from ${HOSTED_TOKEN_COMMAND_ENV}. You become the
+                                   owner. Missing slide ids are added. From then on the deck changes
+                                   only through the app's MCP tools (read_deck, apply_ops,
+                                   write_slide); this folder is a working copy
+  hosted pull [<deck>] [--id <id>] [--url <app>] [--force]
+                                   Bring this folder to the newest hosted version, for \`check\`
+                                   (which needs Chrome, so it runs here, not in the app) and
+                                   \`export\`, and to read slides. Refused when the folder has
+                                   changes the app lacks unless --force; a snapshot is taken first.
+                                   A deck split into slide files becomes a single deck.html. With
+                                   --id (and --url) it fills an empty folder with someone's deck
+  poll <deck>                      On a hosted deck, wait for a comment nobody has taken up and
+                                   print it; --timeout-ms ends the wait. Take it up with the
+                                   app's claim_comment tool
   hosted publish <deck> [--url <app>] [--grant <person>=view|edit|manage,…] [--id <id>] [--title "T"]
-                                   Upload the built deck (deck.html, deck.json, theme/ and its
-                                   files; never snapshots, rounds, exports, slides/ or materials/)
-                                   as a new version, with your own token from
-                                   ${HOSTED_TOKEN_COMMAND_ENV}. The first publish makes you the
-                                   owner; later ones need edit, and --grant needs manage. Reviewers'
-                                   agents read it through the app's MCP door at <app>/mcp
+                                   Upload a review copy of a local deck (deck.html, deck.json,
+                                   theme/ and its files; never snapshots, rounds, exports,
+                                   slides/ or materials/) as a new version; the folder stays the
+                                   source. The first publish makes you the owner; later ones need
+                                   edit, and --grant needs manage. Refused for a hosted deck
   hosted decks [--url <app>]       List the hosted decks you can see and your access to each.
                                    --url defaults to ${HOSTED_URL_ENV}
   hosted who <deck> [--url <app>]  Who holds what on a hosted deck: the owner, each person and
@@ -339,13 +356,17 @@ Hosted review (a hosting app holds a published copy; the deck's source stays her
                                    owner's access never changes. Needs manage
   hosted remove <deck> --yes       Delete the hosted deck for good: every version and every comment
                                    (your local deck is untouched). Needs manage
-  Reviewers' agents comment through the app's MCP tools (add_comment, reply). The owner's loop,
-  in your own agent connected to the same app:
-    1. list_comments (open ones). A comment marked flagged was made on a slide since deleted or
-       changed, so check it against the slide as it is now
-    2. apply each one to the local deck with the commands above (apply, apply-ops, check)
-    3. \`hosted publish\` the new version. Every comment is kept across versions
-    4. resolve_comment each one you dealt with, with a short note (reopen_comment undoes it)
+  Agents work through the app's MCP tools. Reviewers (CAN_VIEW): add_comment, reply. Editors
+  (CAN_EDIT), in their own agent connected to the same app:
+    1. \`poll\` (or list_comments) for open comments; claim_comment the one you take up, so it
+       shows as being worked on and signed as your agent. A comment marked flagged was made on
+       a slide since deleted or changed, so check it against the slide as it is now
+    2. read_deck for the slides and their hashes; change them with apply_ops or write_slide, passing
+       the hash you read for every slide you touch. A change is refused only when a slide it
+       touches changed since; read it again and repeat. Each change is a version with your name,
+       the time, the slides touched and a note (list_versions, restore_version)
+    3. check_deck (lint), and \`hosted pull\` then \`check\` here for the layout checks
+    4. resolve_comment, with a short note (reopen_comment undoes it)
 
 History (snapshots/ in the deck folder: full copies, never deleted, indexed in INDEX.md):
   snapshot <deck> [--label "sent to the customer"]

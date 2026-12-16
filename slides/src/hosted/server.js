@@ -54,7 +54,18 @@ const FILE_TYPES = {
   ".txt": "text/plain; charset=utf-8",
 };
 
-const STATUS = { NOT_FOUND: 404, FORBIDDEN: 403, VALIDATION_ERROR: 400, AUTH_ERROR: 401, TOO_LARGE: 413 };
+const STATUS = {
+  NOT_FOUND: 404,
+  FORBIDDEN: 403,
+  VALIDATION_ERROR: 400,
+  AUTH_ERROR: 401,
+  TOO_LARGE: 413,
+  CONFLICT: 409,
+};
+
+// The longest a request may wait for a comment: a platform proxy answers a request that takes
+// longer than about a minute with an error of its own.
+const MAX_WAIT_SECONDS = 25;
 
 /**
  * The caller named by the first of `principalHeaders` that is present, e.g. an e-mail header
@@ -254,7 +265,7 @@ export function createHostedServer({ store, identify, groupsFor, allowedOrigins 
    * @param {{ method: string, url: string, headers: Record<string, any>, body?: Buffer }} request
    */
   async function handle({ method, url, headers, body = Buffer.alloc(0) }) {
-    const { pathname } = new URL(url, "http://hosted.invalid");
+    const { pathname, searchParams } = new URL(url, "http://hosted.invalid");
     // A browser gets a page for every answer on the deck routes, errors included.
     const pageRequest = pathname.startsWith("/deck/");
     try {
@@ -296,6 +307,7 @@ export function createHostedServer({ store, identify, groupsFor, allowedOrigins 
             id: meta.id,
             title: meta.title,
             access: levelFor(caller, meta),
+            source: meta.source ?? "local",
             version: meta.versions.at(-1).version,
             published_at: meta.versions.at(-1).published_at,
           })),
@@ -314,15 +326,39 @@ export function createHostedServer({ store, identify, groupsFor, allowedOrigins 
           files: decodeFiles(request.files),
           grants,
           title: typeof request.title === "string" ? request.title : undefined,
+          adopt: request.adopt === true,
+          note: typeof request.note === "string" ? request.note : undefined,
         });
         return json(result.created ? 201 : 200, {
           deck: result.meta.id,
           title: result.meta.title,
+          source: result.meta.source ?? "local",
           version: result.version,
           slides: result.slides.length,
           owner: result.meta.owner,
           grants: result.meta.grants,
         });
+      }
+
+      const manifest = /^\/api\/decks\/([^/]+)\/manifest$/.exec(pathname);
+      if (manifest && method === "GET") return json(200, store.manifest(caller, decodeURIComponent(manifest[1])));
+
+      const fileRoute = /^\/api\/decks\/([^/]+)\/files\/(.+)$/.exec(pathname);
+      if (fileRoute && method === "GET") {
+        const path = decodeURIComponent(fileRoute[2]);
+        const bytes = await store.readFile(caller, decodeURIComponent(fileRoute[1]), path);
+        return json(200, { path, base64: bytes.toString("base64") });
+      }
+
+      const commentsRoute = /^\/api\/decks\/([^/]+)\/comments$/.exec(pathname);
+      if (commentsRoute && method === "GET") {
+        const deckId = decodeURIComponent(commentsRoute[1]);
+        const wait = Math.min(Math.max(Number(searchParams.get("wait") ?? 0) || 0, 0), MAX_WAIT_SECONDS);
+        const status = searchParams.get("status") ?? "open";
+        if (status === "open" && wait > 0) {
+          return json(200, await store.waitForOpenComments(caller, { deck: deckId, timeoutMs: wait * 1000 }));
+        }
+        return json(200, store.listComments(caller, { deck: deckId, status }));
       }
 
       const access = /^\/api\/decks\/([^/]+)\/access$/.exec(pathname);

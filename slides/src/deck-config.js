@@ -82,6 +82,23 @@ function inferKind(location, isUrl) {
   return "doc";
 }
 
+/** deck.json's `hosted`: `{ url, id }` of the hosting app and the deck there, or undefined. */
+function normalizeHosted(value, file) {
+  if (value === undefined) return undefined;
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw invalid("hosted must be { url, id }", file);
+  let url;
+  try {
+    url = new URL(String(value.url));
+  } catch {
+    throw invalid("hosted.url must be the hosting app's address", file);
+  }
+  if (!["https:", "http:"].includes(url.protocol)) throw invalid("hosted.url must be an http(s) address", file);
+  if (typeof value.id !== "string" || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(value.id)) {
+    throw invalid("hosted.id is 1 to 64 lowercase letters, digits and dashes", file);
+  }
+  return { url: url.origin, id: value.id };
+}
+
 /** Validate and normalise a parsed deck.json. */
 export function normalizeDeckConfig(raw, file) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw invalid("must be a JSON object", file);
@@ -139,6 +156,9 @@ export function normalizeDeckConfig(raw, file) {
   if (raw.values !== undefined && raw.values !== null && (typeof raw.values !== "string" || !raw.values.trim())) {
     throw invalid("values must name a JSON file, relative to the deck folder", file);
   }
+  // `hosted` names the hosting app that holds the deck's source (hosted/publish.js): present only
+  // after `deck hosted adopt`, and absent for a deck whose source is this folder.
+  const hosted = normalizeHosted(raw.hosted, file);
   // Validated here so a broken rule or structure is reported once, when the deck is read; the
   // rules stay as written (rules.js merges them with the other layers).
   if (raw.rules !== undefined) normalizeRuleLayer(raw.rules, file);
@@ -148,6 +168,7 @@ export function normalizeDeckConfig(raw, file) {
     ...raw,
     ...(slides ? { slides } : {}),
     ...(structure ? { structure } : {}),
+    ...(hosted ? { hosted } : {}),
     motion,
     title: typeof raw.title === "string" ? raw.title : "",
     design: {

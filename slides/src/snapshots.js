@@ -50,6 +50,7 @@ export const SNAPSHOT_TRIGGERS = Object.freeze([
   "values",
   "motion",
   "edit",
+  "pull",
 ]);
 
 // Never part of a snapshot: the history itself, the append-only rounds, a split deck's edit locks,

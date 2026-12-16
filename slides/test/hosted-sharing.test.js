@@ -166,6 +166,11 @@ async function app({ groupsFor, failWrites } = {}) {
       if (failWrites?.(p)) throw new Error("disk full");
       return memory.write(p, bytes);
     },
+    readTagged: (p) => memory.readTagged(p),
+    writeIf: async (p, bytes, expected) => {
+      if (failWrites?.(p)) throw new Error("disk full");
+      return memory.writeIf(p, bytes, expected);
+    },
     remove: async (p) => {
       if (failWrites?.(p, "remove")) throw new Error("disk full");
       return memory.remove(p);
@@ -384,7 +389,7 @@ test("a deck holds a bounded number of grants, however they arrive", async () =>
   assert.equal(store.access(who("owner"), DECK).access.length, versionsBefore, "a refused publish changed nothing");
   assert.equal(store.visibleDecks(who("stranger")).length, 0, "and created nothing");
   assert.equal(
-    [...files.files.keys()].some((key) => key.startsWith("decks/crowded/") || key.startsWith(`decks/${DECK}/v2/`)),
+    [...files.files.keys()].some((key) => key.startsWith("decks/crowded/") || key.startsWith(`decks/${DECK}/v2`)),
     false,
     "and left no version behind",
   );
@@ -471,7 +476,7 @@ test("removing a deck needs CAN_MANAGE, hides it at once and deletes everything 
   await store.publish({ caller: who("owner"), id: DECK, files: deckFiles() });
   const remove = (name, id = DECK) => request(name, { method: "DELETE", url: `/api/decks/${id}` });
   const before = [...files.files.keys()].filter((key) => key.startsWith(`decks/${DECK}/`));
-  assert.ok(before.some((key) => key.includes("/comments/")) && before.some((key) => key.includes("/v2/")));
+  assert.ok(before.some((key) => key.includes("/comments/")) && before.some((key) => key.includes("/v2-")));
 
   assert.equal((await remove("stranger")).status, 404);
   assert.equal((await remove("editor")).status, 403);
@@ -519,6 +524,8 @@ test("a removal that fails part way still hides the deck, and finishes on the ne
     read: (p) => files.read(p),
     list: (p) => files.list(p),
     write: (p, b) => files.write(p, b),
+    readTagged: (p) => files.readTagged(p),
+    writeIf: (p, b, e) => files.writeIf(p, b, e),
   });
   assert.equal(await stuck.load(), 0);
   assert.ok(files.files.has(`decks/${DECK}/meta.json`), "a failed cleanup leaves the marked record to try again");
@@ -557,7 +564,7 @@ test("a removal deletes the record last, so a failure part way is always found a
   assert.equal((await request("owner", { method: "DELETE", url: `/api/decks/${DECK}` })).status, 200);
   const deckPaths = removed.filter((p) => p.startsWith(`decks/${DECK}/`));
   assert.deepEqual(deckPaths.slice(-1), [`decks/${DECK}/meta.json`]);
-  assert.ok(deckPaths.includes(`decks/${DECK}/comments`) && deckPaths.includes(`decks/${DECK}/v1`));
+  assert.ok(deckPaths.includes(`decks/${DECK}/comments`) && deckPaths.some((p) => p.startsWith(`decks/${DECK}/v1-`)));
 });
 
 test("the access routes: who, share, and revoke over HTTP, with the same checks", async () => {

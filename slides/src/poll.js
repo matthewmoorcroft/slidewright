@@ -607,6 +607,16 @@ export async function runPoll(args) {
   }
   const target = positional[0] ?? ".";
   const deckDir = deckDirFor(target);
+  // A deck the app holds takes its comments from the app, not from a local review window.
+  if (readDeckConfig(deckDir).config.hosted) {
+    if (agentReply || agentReplyFile || switches.ack) {
+      throw new AxiError(
+        "A hosted deck has no round to reply to: answer a comment with the app's reply and resolve_comment tools",
+        "VALIDATION_ERROR",
+      );
+    }
+    return (await import("./hosted/publish.js")).runHostedPoll(deckDir, flags);
+  }
   return runDurablePoll({
     deckDir,
     file: target.endsWith(".html") ? path.resolve(target) : undefined,

@@ -155,7 +155,9 @@ test("the store: publish creates, versions, survives a reload, and hides decks f
   assert.equal(second.created, false);
   assert.equal(second.meta.owner, "owner@example.com");
   assert.equal(second.meta.versions[1].published_by, "editor@example.com");
-  assert.ok(files.files.has("decks/cleaner-air-1234abcd/v2/theme/theme.css"));
+  // The second version shares the unchanged theme file with the first: it holds one copy.
+  assert.equal([...files.files.keys()].filter((key) => key.endsWith("/theme/theme.css")).length, 1);
+  assert.equal((await store.readFile(VIEWER, "cleaner-air-1234abcd", "theme/theme.css")).toString(), "body.deck{}");
 
   const reloaded = createDeckStore(files);
   assert.equal(await reloaded.load(), 1);
