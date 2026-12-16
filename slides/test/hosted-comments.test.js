@@ -438,3 +438,69 @@ test("MCP: decks, slides and slide reads carry open-comment counts", async () =>
   const read = await tool(handle, VIEWER, "read_slide", { deck: DECK, slide: slideA });
   assert.equal(read.structuredContent.open_comments, 2);
 });
+
+// The Edit page's annotation names an element and a note identity; the store keeps both with the
+// comment. Intent: the task's words ("a shared comment, signed and anchored to slide and element").
+test("a comment keeps the element it was made on, bounded, and a resent note lands once per author", async () => {
+  const { store } = await publishedStore();
+  const element = {
+    kind: "element",
+    label: "<h1>",
+    excerpt: `  ${"word ".repeat(80)}`,
+    selector: "div#slide-2 > h1",
+    onclick: "alert(1)",
+  };
+  const first = await store.addComment({
+    caller: VIEWER,
+    deck: DECK,
+    slide: slideA,
+    text: "Shorter",
+    element,
+    client_id: "note-1",
+  });
+  assert.equal(first.element.label, "<h1>");
+  assert.equal(first.element.selector, "div#slide-2 > h1");
+  assert.ok(first.element.excerpt.length <= 120, "the excerpt is bounded");
+  assert.deepEqual(Object.keys(first.element).sort(), ["excerpt", "kind", "label", "selector"], "nothing else is kept");
+
+  const again = await store.addComment({
+    caller: VIEWER,
+    deck: DECK,
+    slide: slideA,
+    text: "Shorter",
+    element,
+    client_id: "note-1",
+  });
+  assert.equal(again.comment_id, first.comment_id, "the resend is the same comment");
+  // Someone else's note with the same identity is their own comment, never the first person's.
+  const other = await store.addComment({
+    caller: EDITOR,
+    deck: DECK,
+    slide: slideA,
+    text: "Mine",
+    client_id: "note-1",
+  });
+  assert.notEqual(other.comment_id, first.comment_id);
+  assert.equal(store.listComments(OWNER, { deck: DECK, status: "all" }).matching, 2);
+
+  // A comment with no element or identity (an agent's, through MCP) has neither.
+  const plain = await store.addComment({ caller: VIEWER, deck: DECK, slide: slideB, text: "Plain" });
+  assert.equal(plain.element ?? null, null);
+  await rejects(
+    () => store.addComment({ caller: STRANGER, deck: DECK, slide: slideA, text: "x", client_id: "note-1" }),
+    /No such deck/,
+  );
+});
+
+test("the comment revision rises with every record and needs read access", async () => {
+  const { store } = await publishedStore();
+  const start = store.commentRevision(VIEWER, DECK);
+  const made = await store.addComment({ caller: VIEWER, deck: DECK, slide: slideA, text: "One" });
+  const afterComment = store.commentRevision(VIEWER, DECK);
+  await store.reply({ caller: EDITOR, deck: DECK, comment_id: made.comment_id, text: "Two" });
+  const afterReply = store.commentRevision(VIEWER, DECK);
+  await store.resolveComment({ caller: EDITOR, deck: DECK, comment_id: made.comment_id });
+  const afterResolve = store.commentRevision(VIEWER, DECK);
+  assert.ok(start < afterComment && afterComment < afterReply && afterReply < afterResolve);
+  assert.throws(() => store.commentRevision(STRANGER, DECK), /No such deck/);
+});

@@ -28,6 +28,8 @@ import {
   COMMENT_LIMITS,
   COMMENT_STATUSES,
   cleanAgentLabel,
+  cleanClientId,
+  cleanElement,
   cleanText,
   describeThread,
   eventPath,
@@ -817,11 +819,21 @@ export function createDeckStore(files, { now = () => new Date(), maxEvents = COM
     /**
      * Comment on a slide, as the slide was in a published version (the newest unless `version`
      * names the one the commenter read). Needs CAN_VIEW.
-     * @param {{ caller: { principal: string } | null, deck: string, slide: string, text: string, version?: number | string }} request
+     * `element` names what on the slide the comment is about (see `cleanElement`). `client_id` is
+     * the Edit page's identity for the note: sending the same one again returns the comment it
+     * already made, so a note whose answer was lost is never posted twice.
+     * @param {{ caller: { principal: string } | null, deck: string, slide: string, text: string, version?: number | string, element?: object, client_id?: string }} request
      */
-    addComment({ caller, deck, slide, text, version }) {
+    addComment({ caller, deck, slide, text, version, element, client_id: clientId }) {
       return serial(async () => {
         const entry = commentable(caller, deck, "comment");
+        const identity = cleanClientId(clientId);
+        if (identity) {
+          const sent = [...threadsOf(entry).values()].find(
+            (thread) => thread.client_id === identity && writtenBy(thread, caller.principal),
+          );
+          if (sent) return describe(entry, sent);
+        }
         const clean = cleanText(text);
         const latest = entry.meta.versions.at(-1).version;
         const anchored = version === undefined || version === null ? latest : Number(version);
@@ -829,7 +841,14 @@ export function createDeckStore(files, { now = () => new Date(), maxEvents = COM
           throw new AxiError(`No version ${version}; this deck is at version ${latest}`, "VALIDATION_ERROR");
         }
         const target = slideInVersion(entry, anchored, slide);
-        const event = await append(entry, "comment", caller, { ...target, version: anchored, text: clean });
+        const place = cleanElement(element);
+        const event = await append(entry, "comment", caller, {
+          ...target,
+          version: anchored,
+          text: clean,
+          ...(place ? { element: place } : {}),
+          ...(identity ? { client_id: identity } : {}),
+        });
         return describe(entry, threadsOf(entry).get(`c${event.seq}`));
       });
     },
@@ -1001,6 +1020,14 @@ export function createDeckStore(files, { now = () => new Date(), maxEvents = COM
         truncated: matching.length > max,
         comments: matching.slice(0, max).map((thread) => describe(entry, thread)),
       };
+    },
+
+    /**
+     * How many comment records a deck holds: it rises with every comment, reply, resolve,
+     * reopen, claim and release, so a page can tell that something changed. Needs CAN_VIEW.
+     */
+    commentRevision(caller, deck) {
+      return commentable(caller, deck, "read").lastSeq;
     },
 
     /**
