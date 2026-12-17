@@ -339,6 +339,15 @@ Hosted review (a hosting app holds a published copy; the deck's source stays her
                                    owner's access never changes. Needs manage
   hosted remove <deck> --yes       Delete the hosted deck for good: every version and every comment
                                    (your local deck is untouched). Needs manage
+  hosted mcp [--url <app>] [--token-command <cmd>] [--name <server>]
+                                   Print the MCP endpoint (<app>/mcp) and ready setups for an agent
+                                   client: Claude Code with a headersHelper that runs
+                                   \`hosted token --header\` on every connection (the token is never
+                                   written to a config file), and a fixed URL-plus-bearer setup
+                                   that expires with its token
+  hosted token --header [--token-command <cmd>]
+                                   Run the token command and print {"Authorization":"Bearer …"},
+                                   the form a client's headers helper reads
   Reviewers' agents comment through the app's MCP tools (add_comment, reply). The owner's loop,
   in your own agent connected to the same app:
     1. list_comments (open ones). A comment marked flagged was made on a slide since deleted or

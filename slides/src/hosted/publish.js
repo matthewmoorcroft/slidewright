@@ -14,6 +14,7 @@ import { DECK_HTML, EXPORTS_DIR, ROUNDS_DIR, SNAPSHOTS_DIR } from "../deck-confi
 import { DECK_COMMAND, HOSTED_TOKEN_COMMAND_ENV, HOSTED_URL_ENV } from "../identity.js";
 import { buildSplitDeck, isSplitDeck } from "../slide-files.js";
 import { DECK_ID_PATTERN, PUBLISH_LIMITS } from "./deck-store.js";
+import { authorizationHeaderJson, mcpSetupText } from "./mcp-setup.js";
 import { parseGrant, parseOpenLevel, parsePrincipal } from "./permissions.js";
 
 // Never published: the deck's history, review state, exports, its per-slide source (deck.html is
@@ -174,11 +175,24 @@ const grantList = (text) =>
 export async function runHosted(args, { fetchImpl = fetch, run = spawnSync } = {}) {
   const [action, ...rest] = args;
   const { positional, flags, switches } = parseArgs(rest, {
-    values: ["url", "id", "grant", "title", "token-command", "open-to-app"],
-    booleans: ["yes"],
+    values: ["url", "id", "grant", "title", "token-command", "open-to-app", "name"],
+    booleans: ["yes", "header"],
   });
-  const url = hostedUrl(flags.url);
   const token = () => tokenFromCommand(flags["token-command"] ?? process.env[HOSTED_TOKEN_COMMAND_ENV], { run });
+  // The helper's stdout is read by an agent client as one JSON object, so it takes no URL and
+  // prints nothing else. Without --header the command refuses rather than echo a token.
+  if (action === "token") {
+    if (!switches.header) {
+      throw new AxiError("The token is only printed as an authorization header", "VALIDATION_ERROR", [
+        `Run \`${DECK_COMMAND} hosted token --header\`; \`${DECK_COMMAND} hosted mcp\` shows how to wire it into a client`,
+      ]);
+    }
+    return authorizationHeaderJson(token());
+  }
+  const url = hostedUrl(flags.url);
+  if (action === "mcp") {
+    return mcpSetupText({ endpoint: `${url}/mcp`, name: flags.name, tokenCommand: flags["token-command"] });
+  }
   if (action === "decks") {
     return { url, ...(await call(url, "/api/decks", token(), { fetchImpl })) };
   }
@@ -255,6 +269,6 @@ export async function runHosted(args, { fetchImpl = fetch, run = spawnSync } = {
     };
   }
   throw new AxiError(`Unknown hosted action: ${action ?? "(none)"}`, "VALIDATION_ERROR", [
-    `Run \`${DECK_COMMAND} hosted publish|decks|who|share|unshare|remove\`; see \`${DECK_COMMAND} --help\``,
+    `Run \`${DECK_COMMAND} hosted publish|decks|who|share|unshare|remove|mcp|token\`; see \`${DECK_COMMAND} --help\``,
   ]);
 }

@@ -6,4 +6,5 @@ What changed in each slidewright release, newest first. This file is slidewright
 
 ## Unreleased
 
+- Hosted review: `deck hosted mcp` prints the setup to connect Claude Code or another agent client to the hosting app, with the sign-in token fetched fresh on every connection by `deck hosted token --header` instead of stored in a config file.
 - Releases: slidewright now has versioned releases with notes in this file, cut with `pnpm run release`, and a prerelease path for testing a build before it ships.

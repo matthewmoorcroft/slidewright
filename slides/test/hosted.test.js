@@ -1,6 +1,7 @@
 // The hosted review's core: who may see what, the published-deck store, the MCP door and the
 // request handler, all called in process (no port is opened), and the publish command.
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -508,4 +509,93 @@ test("deck hosted publish posts the deck with the token, and decks lists", async
     }),
     /answered 302/,
   );
+});
+
+// Piece 4 of the shared-comments plan: a client's headers helper fetches the bearer token afresh
+// on every connection, so a token that expires mid-session is replaced and none is stored.
+test("deck hosted token --header prints one Authorization JSON object and asks the token command every time", async () => {
+  const tokens = ['{"access_token":"first"}', "second"];
+  const asked = [];
+  const run = (_shell, argv) => {
+    asked.push(argv[1]);
+    return { status: 0, stdout: tokens[asked.length - 1], stderr: "" };
+  };
+  const options = { run: /** @type {any} */ (run) };
+  assert.equal(
+    await runHosted(["token", "--header", "--token-command", "get-token"], options),
+    '{"Authorization":"Bearer first"}',
+  );
+  assert.equal(
+    await runHosted(["token", "--header", "--token-command", "get-token"], options),
+    '{"Authorization":"Bearer second"}',
+  );
+  assert.deepEqual(asked, ["get-token", "get-token"]);
+});
+
+test("deck hosted token refuses to print a bare token, and a failing token command prints nothing", async () => {
+  const run = () => ({ status: 0, stdout: "secret-token", stderr: "" });
+  await assert.rejects(
+    runHosted(["token", "--token-command", "t"], { run: /** @type {any} */ (run) }),
+    /only printed as an authorization header/,
+  );
+  const failing = () => ({ status: 1, stdout: "", stderr: "not signed in" });
+  await assert.rejects(
+    runHosted(["token", "--header", "--token-command", "t"], { run: /** @type {any} */ (failing) }),
+    /token command failed/,
+  );
+});
+
+test("deck hosted mcp prints the endpoint, a headersHelper setup with no token, and the expiry warning", async () => {
+  const text = await runHosted(["mcp", "--url", "https://review.example.com/"], {
+    run: /** @type {any} */ (() => assert.fail("hosted mcp must not run the token command")),
+  });
+  assert.match(text, /^MCP endpoint: https:\/\/review\.example\.com\/mcp$/m);
+  const server = {
+    type: "http",
+    url: "https://review.example.com/mcp",
+    headersHelper: "slidewright deck hosted token --header",
+  };
+  const block = text.match(/^ {2}(\{\n {4}"mcpServers"[\s\S]*?\n {2}\})$/m);
+  assert.deepEqual(JSON.parse(block[1].replace(/^ {2}/gm, "")), { mcpServers: { slidewright: server } });
+  const addJson = text.match(/^ {2}claude mcp add-json --scope user slidewright '(.*)'$/m);
+  assert.deepEqual(JSON.parse(addJson[1]), server);
+  assert.match(
+    text,
+    /^ {2}claude mcp add --transport http slidewright https:\/\/review\.example\.com\/mcp --header 'Authorization: Bearer <token>'$/m,
+  );
+  assert.match(text, /fixed.*expires/);
+});
+
+test("deck hosted mcp puts a --token-command in the helper, quoted so the shell reads it whole", async () => {
+  const command = "cloud-cli auth token -p dev | jq -r '.access_token'";
+  const text = await runHosted([
+    "mcp",
+    "--url",
+    "https://r.example.com",
+    "--token-command",
+    command,
+    "--name",
+    "deck-app",
+  ]);
+  const addJson = text.match(/^ {2}claude mcp add-json --scope user deck-app (.*)$/m);
+  const server = JSON.parse(spawnSync("/bin/sh", ["-c", `printf %s ${addJson[1]}`], { encoding: "utf8" }).stdout);
+  // The client runs headersHelper through a shell, which must hand the token command back unchanged.
+  const helper = spawnSync(
+    "/bin/sh",
+    ["-c", `set -- ${server.headersHelper.replace(/^slidewright deck /, "")}; printf '%s\\n' "$@"`],
+    {
+      encoding: "utf8",
+    },
+  ).stdout.split("\n");
+  assert.deepEqual(helper.slice(0, 5), ["hosted", "token", "--header", "--token-command", command]);
+});
+
+test("deck hosted mcp needs the app URL", async () => {
+  const saved = process.env.SLIDEWRIGHT_HOSTED_URL;
+  delete process.env.SLIDEWRIGHT_HOSTED_URL;
+  try {
+    await assert.rejects(runHosted(["mcp"]), /No hosting app URL/);
+  } finally {
+    if (saved !== undefined) process.env.SLIDEWRIGHT_HOSTED_URL = saved;
+  }
 });
