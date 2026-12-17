@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
+  chmodSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -21,6 +22,7 @@ import {
   buildFolderName,
   installFromRef,
   newestReleaseTag,
+  unsetManagePackageManagerVersions,
   parseArgs,
 } from "../scripts/install-cli.js";
 
@@ -140,7 +142,8 @@ test("--ref pr/N builds that pull request in a worktree under the state folder a
     ["install --frozen-lockfile", "run build"],
   );
   assert.ok(calls.every((c) => c.cwd === dir));
-  assert.deepEqual(calls[1].env, { [BUILD_REF_ENV]: "pr/9", [BUILD_COMMIT_ENV]: f.shas.feature.slice(0, 7) });
+  assert.equal(calls[1].env[BUILD_REF_ENV], "pr/9");
+  assert.equal(calls[1].env[BUILD_COMMIT_ENV], f.shas.feature.slice(0, 7));
   assert.equal(built.version, `0.1.79 (pr/9, ${f.shas.feature.slice(0, 7)})`);
   assert.equal(built.stamped, true);
   const shim = readFileSync(path.join(f.binDir, "slidewright"), "utf8");
@@ -203,3 +206,53 @@ test("--version names the ref and commit of a stamped build and only the version
   assert.equal(versionLine({ version: "0.2.0+1a2b3c4", ref: "", commit: "1a2b3c4" }), "0.2.0 (1a2b3c4)");
   assert.equal(versionLine({ version: "0.2.0", ref: "", commit: "" }), "0.2.0");
 });
+
+test("every spelling of manage-package-manager-versions is unset, and nothing else", () => {
+  const env = {
+    npm_config_manage_package_manager_versions: "false",
+    pnpm_config_manage_package_manager_versions: "false",
+    NPM_CONFIG_MANAGE_PACKAGE_MANAGER_VERSIONS: "false",
+    "npm_config_manage-package-manager-versions": "false",
+    npm_config_registry: "https://registry.example.com",
+    PATH: "/usr/bin",
+  };
+  const unset = unsetManagePackageManagerVersions(env);
+  assert.deepEqual(Object.keys(unset).sort(), [
+    "NPM_CONFIG_MANAGE_PACKAGE_MANAGER_VERSIONS",
+    "npm_config_manage-package-manager-versions",
+    "npm_config_manage_package_manager_versions",
+    "pnpm_config_manage_package_manager_versions",
+  ]);
+  assert.ok(Object.values(unset).every((value) => value === undefined));
+});
+
+// The sh stand-in for pnpm records the environment it was started with, which is what pnpm reads.
+test(
+  "the worktree's pnpm starts without manage-package-manager-versions=false, as pnpm sets it for scripts",
+  { skip: process.platform === "win32" },
+  (t) => {
+    const f = fixture(t);
+    const fakeBin = path.join(f.root, "fakebin");
+    mkdirSync(fakeBin);
+    const record = path.join(f.root, "pnpm-env.txt");
+    writeFileSync(
+      path.join(fakeBin, "pnpm"),
+      `#!/bin/sh\nenv >> "${record}"\nmkdir -p dist\necho 'console.log("0.1.79")' > dist/cli.mjs\n`,
+    );
+    chmodSync(path.join(fakeBin, "pnpm"), 0o755);
+    const saved = { ...process.env };
+    t.after(() => {
+      for (const key of Object.keys(process.env)) delete process.env[key];
+      Object.assign(process.env, saved);
+    });
+    process.env.PATH = `${fakeBin}${path.delimiter}${process.env.PATH}`;
+    process.env.npm_config_manage_package_manager_versions = "false";
+    process.env.pnpm_config_manage_package_manager_versions = "false";
+
+    installFromRef({ ref: "main", repoRoot: f.checkout, stateDir: f.stateDir, binDir: f.binDir });
+
+    const seen = readFileSync(record, "utf8");
+    assert.match(seen, /^SLIDEWRIGHT_BUILD_COMMIT=/m, "the stand-in ran with the build stamp");
+    assert.doesNotMatch(seen, /manage_package_manager_versions/i);
+  },
+);

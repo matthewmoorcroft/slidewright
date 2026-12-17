@@ -94,15 +94,29 @@ export function newestReleaseTag(lsRemoteOutput) {
   return best?.name ?? null;
 }
 
+// Under `pnpm run`, pnpm sets this to false for its child scripts, so a nested `pnpm install`
+// would run whichever pnpm is first on PATH instead of switching to the version the ref pins
+// (packageManager), and a lockfile from that pinned version can then fail the newer one's checks.
+const MANAGE_PM_VERSIONS = /^(npm|pnpm)_config_manage[_-]package[_-]manager[_-]versions$/i;
+
+/** Environment overrides that unset the variables above, whatever their spelling or case. */
+export function unsetManagePackageManagerVersions(env = process.env) {
+  return Object.fromEntries(
+    Object.keys(env)
+      .filter((key) => MANAGE_PM_VERSIONS.test(key))
+      .map((key) => [key, undefined]),
+  );
+}
+
 /**
  * Runs a program and returns its trimmed stdout; `capture: false` shows its output instead.
- * @typedef {(command: string, args: string[], options?: { cwd?: string, env?: Record<string, string>, capture?: boolean }) => string} Runner
+ * @typedef {(command: string, args: string[], options?: { cwd?: string, env?: Record<string, string | undefined>, capture?: boolean }) => string} Runner
  * @type {Runner}
  */
 function defaultRun(command, args, { cwd, env, capture = true } = {}) {
   const result = spawnSync(command, args, {
     cwd,
-    env: { ...process.env, ...env },
+    env: Object.fromEntries(Object.entries({ ...process.env, ...env }).filter(([, value]) => value !== undefined)),
     encoding: "utf8",
     stdio: capture ? ["ignore", "pipe", "pipe"] : "inherit",
   });
@@ -221,7 +235,7 @@ export function installFromRef({
   const linked = linkLocalFolders({ repoRoot, dir });
   // The stamp makes the built version differ from the same number on main, so a running server of
   // that number is replaced rather than kept (the CLI replaces a server only on a version change).
-  const env = { [BUILD_REF_ENV]: label, [BUILD_COMMIT_ENV]: commit };
+  const env = { [BUILD_REF_ENV]: label, [BUILD_COMMIT_ENV]: commit, ...unsetManagePackageManagerVersions() };
   log("Installing dependencies and building (this takes a minute)");
   run("pnpm", ["install", "--frozen-lockfile"], { cwd: dir, env, capture: false });
   run("pnpm", ["run", "build"], { cwd: dir, env, capture: false });
