@@ -941,7 +941,9 @@ export function createDeckStore(files, { now = () => new Date(), maxEvents = COM
         await new Promise((resolve) => setTimeout(resolve, tickMs));
         if (Date.now() - synced >= syncMs) {
           synced = Date.now();
-          await syncEvents(commentable(caller, deck, "read"));
+          // Through the queue: append's write and its push of the event must not interleave with a
+          // sync, or the sync reads the new file first and the event is held twice.
+          await serial(() => syncEvents(commentable(caller, deck, "read")));
         }
       }
     },

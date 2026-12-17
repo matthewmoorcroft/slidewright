@@ -427,6 +427,41 @@ test("a claimed comment does not wake a waiting poll, and a new open one does", 
   );
 });
 
+// Review finding: a poll's sync of comment records ran outside the write queue, so a reply being
+// written was read by the sync and then added again by the writer, showing twice.
+test("a reply written while a poll syncs comment records is held once", async () => {
+  const files = memoryFiles();
+  const { store } = await adopted(files);
+  const [a] = slidesOf(store);
+  const comment = await store.addComment({ caller: VIEWER, deck: ID, slide: a.slide_id, text: "Fix" });
+  await store.claimComment({ caller: ANNA, deck: ID, comment_id: comment.comment_id });
+  // Hold the reply's writer just after its record file lands, as a slow storage call would.
+  let release = () => {};
+  const landed = new Promise((resolve) => {
+    const writeIf = files.writeIf.bind(files);
+    files.writeIf = async (file, bytes, expected) => {
+      const tag = await writeIf(file, bytes, expected);
+      if (file.includes("/comments/")) {
+        resolve(undefined);
+        await new Promise((go) => (release = go));
+      }
+      return tag;
+    };
+  });
+  const replying = store.reply({ caller: ANNA, deck: ID, comment_id: comment.comment_id, text: "On it" });
+  await landed;
+  const polling = store.waitForOpenComments(OWNER, { deck: ID, timeoutMs: 150, tickMs: 5, syncMs: 0 });
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  release();
+  await replying;
+  await polling;
+  const [thread] = store.listComments(VIEWER, { deck: ID, status: "claimed" }).comments;
+  assert.deepEqual(
+    thread.replies.map((r) => r.text),
+    ["On it"],
+  );
+});
+
 test("comments stay anchored to slide ids and are flagged when their slide changed or went", async () => {
   const { store } = await adopted();
   const [a, b] = slidesOf(store);
