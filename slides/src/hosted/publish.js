@@ -378,9 +378,13 @@ async function pull(positional, flags, switches, { fetchImpl, token }) {
       throw new AxiError(
         `This folder has changes the app does not have (${changed.join(", ")}), and pulling would replace them`,
         "VALIDATION_ERROR",
-        [
-          "Send them to the app first with the apply_ops or write_slide tools, or pull with --force (a snapshot is taken first)",
-        ],
+        changed.every((file) => file === DECK_HTML)
+          ? [
+              "Send them to the app first with the apply_ops or write_slide tools, or pull with --force (a snapshot is taken first)",
+            ]
+          : [
+              "The app's tools carry slide changes only, so it cannot take deck.json, theme or asset changes; pull with --force to replace them (a snapshot is taken first)",
+            ],
       );
     }
   }

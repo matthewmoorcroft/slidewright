@@ -233,6 +233,7 @@ test("pull brings the owner's folder to the newest version, snapshots first, and
   const refused = await cli(OWNER, ["deck", "hosted", "pull", ownerDir]);
   assert.notEqual(refused.status, 0);
   assert.match(refused.stderr + refused.stdout, /changes the app does not have/);
+  assert.match(refused.stderr + refused.stdout, /apply_ops or write_slide/, "a slide change can go to the app");
   assert.match(readFileSync(path.join(ownerDir, "deck.html"), "utf8"), /local work/);
 
   await tool(ANNA, "apply_ops", {
@@ -361,6 +362,9 @@ test("a pull keeps files added here, and refuses to replace a changed deck.json 
   const refusedAsset = await cli(OWNER, ["deck", "hosted", "pull", dir]);
   assert.notEqual(refusedAsset.status, 0);
   assert.match(refusedAsset.stderr + refusedAsset.stdout, /logo\.svg/);
+  // Review finding: the hint named tools that cannot carry an asset or deck.json.
+  assert.doesNotMatch(refusedAsset.stderr + refusedAsset.stdout, /apply_ops/);
+  assert.match(refusedAsset.stderr + refusedAsset.stdout, /cannot take deck\.json, theme or asset changes/);
   assert.match(readFileSync(path.join(dir, "logo.svg"), "utf8"), /mine/);
 
   // So is a change to deck.json alone.
@@ -375,6 +379,8 @@ test("a pull keeps files added here, and refuses to replace a changed deck.json 
   const refusedConfig = await cli(OWNER, ["deck", "hosted", "pull", dir]);
   assert.notEqual(refusedConfig.status, 0);
   assert.match(refusedConfig.stderr + refusedConfig.stdout, /deck\.json/);
+  assert.match(refusedConfig.stderr + refusedConfig.stdout, /--force/);
+  assert.doesNotMatch(refusedConfig.stderr + refusedConfig.stdout, /apply_ops/);
   assert.equal(JSON.parse(readFileSync(path.join(dir, "deck.json"), "utf8")).title, "Renamed here");
 
   // --force replaces them, and still leaves the author's own file.
