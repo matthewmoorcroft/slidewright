@@ -3,7 +3,7 @@
 // outside the core and the core is tested against the two stores here.
 //
 // Beyond plain read, write, list and remove, a store offers a conditional write. A path has a tag
-// that changes whenever its bytes do (an ETag on a volume), `readTagged` returns it, and
+// that changes whenever its bytes do (a hash of them where the storage offers no ETag), `readTagged` returns it, and
 // `writeIf(path, bytes, expected)` writes only while the path still has that tag, or does not
 // exist when `expected` is null. A write that finds something else throws a PreconditionFailed:
 // on storage with a real compare-and-set that is how a second instance running this code is
