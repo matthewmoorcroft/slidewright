@@ -1,0 +1,83 @@
+name: Release
+
+# Every pull request runs the whole release path except publishing, so a broken release shows
+# before anyone tags it. A v* tag then publishes: vX.Y.Z as a release, vX.Y.Z-rc.N as a prerelease.
+on:
+  pull_request:
+    branches: [main]
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Verify release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          # A full tag is checked against main's history, and a release PR against existing tags.
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Check version, notes and (for a full tag) main ancestry
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          TAG: ${{ github.ref_name }}
+          HEAD_REF: ${{ github.head_ref }}
+        run: |
+          set -eu
+          git fetch --no-tags origin main:refs/remotes/origin/main
+          if [ "$EVENT_NAME" = "push" ]; then
+            node scripts/release.js verify --tag "$TAG" --main-ref refs/remotes/origin/main
+          else
+            node scripts/release.js verify --head-ref "$HEAD_REF"
+          fi
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run check
+      - name: Render the release notes
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -eu
+          if [ "$EVENT_NAME" = "push" ]; then
+            node scripts/release.js notes --tag "$TAG"
+          else
+            echo "Dry run: a tag would publish the notes under the version heading, or Unreleased for an rc tag." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
+  publish:
+    name: Publish release
+    needs: verify
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -eu
+          node scripts/release.js notes --tag "$TAG" > "$RUNNER_TEMP/notes.md"
+          case "$TAG" in
+            *-rc.*) prerelease="--prerelease" ;;
+            *) prerelease="" ;;
+          esac
+          # --verify-tag refuses to create a tag, so a release only ever points at the tag that triggered this run.
+          gh release create "$TAG" --verify-tag --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md" $prerelease

@@ -28,6 +28,8 @@ pnpm run format:check   # Prettier check
 pnpm run typecheck      # tsc --noEmit (checkJs)
 ```
 
+Releases: `pnpm run release <patch|minor|major|X.Y.Z>` (branch only, pushes nothing), `pnpm run release:tag` (on main) and `pnpm run release:rc`. [CONTRIBUTING.md](CONTRIBUTING.md#releases) owns the flow. Never push a `v*` tag yourself: release tags are permanent and publish a release, so each one is the user's explicit ask.
+
 One file: `node --test test/server.test.js`. Slide tests only: `node --test 'slides/test/*.test.js'`. One name: `node --test --test-name-pattern "createOpenOutput" test/cli-output.test.js`.
 Opt-in browser suites need `chrome-devtools-axi`: `LAVISH_AXI_BROWSER_E2E=1 node --test test/layout-audit-browser.test.js test/layout-warning-inbox.browser.test.js`.
 Real PDF and PowerPoint exports: `LAVISH_AXI_BROWSER_E2E=1 node --test slides/test/export.browser.test.js` (set `SOFFICE` to a LibreOffice `soffice` to also convert the .pptx).
@@ -40,7 +42,7 @@ Seven-tab pool regression: `LAVISH_AXI_BROWSER_E2E=1 node --test test/event-tran
 - Use TDD for bug fixes and new features (see the `test-driven-development` skill).
 - Run `pnpm run check` before pushing.
 - Treat repo-provided `.agents/` skill content as vendored. Prettier ignores it.
-- Do not hand-edit `CHANGELOG.md`; it is the upstream release history, and the `Guard generated files` workflow rejects PRs that change it.
+- Do not hand-edit `CHANGELOG.md`; it is the upstream release history, and the `Guard generated files` workflow rejects PRs that change it. A pull request that changes what a person sees or does adds one line under `## Unreleased` in `RELEASE_NOTES.md`; one with no visible effect adds none.
 - Changes reach `main` through a pull request that passes `pnpm run check` and the CI workflow. [CONTRIBUTING.md](CONTRIBUTING.md) owns the workflow.
 - Tests that start the server set `SLIDEWRIGHT_STATE_DIR` (not `LAVISH_AXI_STATE_DIR`, which is ignored) and use an ephemeral port.
 - `run()` returns on `--version` / `-v` / `-V` before `ensureStateDir` and telemetry (`test/cli-version.test.js`). New startup work goes after that short-circuit.
