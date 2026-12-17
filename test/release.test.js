@@ -3,7 +3,7 @@
 // release:rc, and a workflow that verifies the version, the notes and main ancestry).
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -32,6 +32,7 @@ Object.assign(process.env, {
   GIT_COMMITTER_EMAIL: "test@example.com",
 });
 
+const FIXTURE_VERSION = "0.1.79";
 const REPO_ROOT = fileURLToPath(new URL("..", import.meta.url));
 
 function git(cwd, ...args) {
@@ -40,7 +41,7 @@ function git(cwd, ...args) {
   return result.stdout.trim();
 }
 
-/** A checkout holding the repository's real version files and one release note, with a bare origin. */
+/** A checkout holding the repository's version files (at the fixture version) and one release note, with a bare origin. */
 function setup(t) {
   const dir = mkdtempSync(path.join(tmpdir(), "release-test-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -48,7 +49,11 @@ function setup(t) {
   const work = path.join(dir, "work");
   git(dir, "init", "--bare", "-b", "main", remote);
   git(dir, "init", "-b", "main", work);
-  for (const file of ["package.json", "plugin.json"]) copyFileSync(path.join(REPO_ROOT, file), path.join(work, file));
+  for (const file of ["package.json", "plugin.json"]) {
+    // The live version moves with every release, so the fixture pins its own.
+    const text = readFileSync(path.join(REPO_ROOT, file), "utf8");
+    writeFileSync(path.join(work, file), text.replace(/^(\s*"version":\s*")[^"]*(")/m, `$1${FIXTURE_VERSION}$2`));
+  }
   writeFileSync(
     path.join(work, "RELEASE_NOTES.md"),
     "# Release notes\n\nIntro.\n\n## Unreleased\n\n- Added a thing.\n\n## 0.1.0 - 2026-01-01\n\n- First.\n",
