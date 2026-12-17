@@ -511,8 +511,7 @@ test("deck hosted publish posts the deck with the token, and decks lists", async
   );
 });
 
-// Piece 4 of the shared-comments plan: a client's headers helper fetches the bearer token afresh
-// on every connection, so a token that expires mid-session is replaced and none is stored.
+// A client's headers helper fetches the bearer token afresh on every connection, so a token that expires mid-session is replaced and none is stored.
 test("deck hosted token --header prints one Authorization JSON object and asks the token command every time", async () => {
   const tokens = ['{"access_token":"first"}', "second"];
   const asked = [];
