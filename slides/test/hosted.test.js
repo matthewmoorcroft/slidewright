@@ -566,29 +566,35 @@ test("deck hosted mcp prints the endpoint, a headersHelper setup with no token, 
   assert.match(text, /fixed.*expires/);
 });
 
-test("deck hosted mcp puts a --token-command in the helper, quoted so the shell reads it whole", async () => {
-  const command = "cloud-cli auth token -p dev | jq -r '.access_token'";
-  const text = await runHosted([
-    "mcp",
-    "--url",
-    "https://r.example.com",
-    "--token-command",
-    command,
-    "--name",
-    "deck-app",
-  ]);
-  const addJson = text.match(/^ {2}claude mcp add-json --scope user deck-app (.*)$/m);
-  const server = JSON.parse(spawnSync("/bin/sh", ["-c", `printf %s ${addJson[1]}`], { encoding: "utf8" }).stdout);
-  // The client runs headersHelper through a shell, which must hand the token command back unchanged.
-  const helper = spawnSync(
-    "/bin/sh",
-    ["-c", `set -- ${server.headersHelper.replace(/^slidewright deck /, "")}; printf '%s\\n' "$@"`],
-    {
-      encoding: "utf8",
-    },
-  ).stdout.split("\n");
-  assert.deepEqual(helper.slice(0, 5), ["hosted", "token", "--header", "--token-command", command]);
-});
+// The printed setup is POSIX shell quoting, read back here by /bin/sh, which a Windows runner lacks.
+const posixShellOnly = { skip: process.platform === "win32" ? "needs a POSIX shell" : false };
+test(
+  "deck hosted mcp puts a --token-command in the helper, quoted so the shell reads it whole",
+  posixShellOnly,
+  async () => {
+    const command = "cloud-cli auth token -p dev | jq -r '.access_token'";
+    const text = await runHosted([
+      "mcp",
+      "--url",
+      "https://r.example.com",
+      "--token-command",
+      command,
+      "--name",
+      "deck-app",
+    ]);
+    const addJson = text.match(/^ {2}claude mcp add-json --scope user deck-app (.*)$/m);
+    const server = JSON.parse(spawnSync("/bin/sh", ["-c", `printf %s ${addJson[1]}`], { encoding: "utf8" }).stdout);
+    // The client runs headersHelper through a shell, which must hand the token command back unchanged.
+    const helper = spawnSync(
+      "/bin/sh",
+      ["-c", `set -- ${server.headersHelper.replace(/^slidewright deck /, "")}; printf '%s\\n' "$@"`],
+      {
+        encoding: "utf8",
+      },
+    ).stdout.split("\n");
+    assert.deepEqual(helper.slice(0, 5), ["hosted", "token", "--header", "--token-command", command]);
+  },
+);
 
 test("deck hosted mcp needs the app URL", async () => {
   const saved = process.env.SLIDEWRIGHT_HOSTED_URL;
