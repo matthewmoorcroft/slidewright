@@ -2912,6 +2912,13 @@ test("server spawn options can persist detached server output to a log fd", () =
   assert.deepEqual(options.stdio, ["ignore", 17, 17]);
 });
 
+test("the detached server inherits the CLI's build version, so a commit-stamped CLI finds it current", () => {
+  const stamped = createServerSpawnOptions();
+
+  assert.equal(stamped.env?.LAVISH_AXI_BUILD_VERSION, VERSION);
+  assert.equal(stamped.env?.LAVISH_AXI_NO_OPEN, "1");
+});
+
 test("detached server entry dispatches the CLI", () => {
   const entry = fileURLToPath(new URL("../bin/slidewright-server.js", import.meta.url));
   const result = spawnSync(process.execPath, [entry, "--version"], { encoding: "utf8" });

@@ -2258,7 +2258,10 @@ export function createServerSpawnOptions(logFd = null) {
   return {
     detached: true,
     stdio,
-    env: { ...process.env, LAVISH_AXI_NO_OPEN: "1" },
+    // A checkout runs the server from source, where VERSION would come from package.json and miss
+    // the commit stamp this CLI was built with; the server would then never match its CLI and be
+    // replaced on every command.
+    env: { ...process.env, LAVISH_AXI_NO_OPEN: "1", LAVISH_AXI_BUILD_VERSION: VERSION },
   };
 }
 
