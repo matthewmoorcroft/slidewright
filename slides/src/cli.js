@@ -318,8 +318,9 @@ Export and import (the app's Export menu on Edit and each library card does the 
 Hosted decks (a hosting app holds the deck for review, and can hold its source):
   A deck's source is either this folder (deck.json has no "hosted" field) or the app (deck.json
   "hosted": { url, id }, after \`hosted adopt\`), whose newest version is the deck.
-  hosted adopt <deck> [--url <app>] [--id <id>] [--grant <person>=view|edit|manage,…] [--title "T"]
-                                   Publish the deck and make the app hold its newest version, with
+  hosted adopt <deck> [--url <app>] [--id <id>] [--grant <person>=view|edit|manage,…] [--title "T"] [--note "N"]
+                                   Publish the deck and make the app hold its newest version (--note
+                                   is the version's one-line note), with
                                    your own token from ${HOSTED_TOKEN_COMMAND_ENV}. You become the
                                    owner of a new deck; adopting an existing review copy needs manage.
                                    Missing slide ids are added. From then on the deck changes
