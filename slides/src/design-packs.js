@@ -23,7 +23,7 @@
 // resolve by folder name like a built-in. A deck may instead point at any folder in this shape by
 // path, so a pack can be specific to one deck. A pack's folder name is its stable id; its display
 // name is the manifest's `name`, so renaming a pack never breaks a deck that uses it.
-import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -141,6 +141,25 @@ export function packageRoot(from = path.dirname(fileURLToPath(import.meta.url)))
     if (existsSync(path.join(dir, "package.json")) && existsSync(path.join(dir, "designs"))) return dir;
   }
   throw new AxiError("Cannot find the designs/ folder next to this installation", "SERVER_ERROR");
+}
+
+/**
+ * Put the built-in packs where a bundled server finds them. packageRoot looks for package.json
+ * and designs/ beside the running file, and a bundle holds only code, so an app that lints decks
+ * (the hosted check_deck) fails with "Cannot find the designs/ folder" until its output folder
+ * has them. Copies designs/ and each layer's layer.json and packs; the bundler writes the
+ * package.json.
+ * @param {string} outDir
+ * @param {string} [root]
+ */
+export function copyPackAssets(outDir, root = packageRoot()) {
+  cpSync(path.join(root, "designs"), path.join(outDir, "designs"), { recursive: true });
+  for (const layer of packLayers(root)) {
+    const target = path.join(outDir, path.basename(layer.dir));
+    mkdirSync(target, { recursive: true });
+    cpSync(path.join(layer.dir, LAYER_FILE), path.join(target, LAYER_FILE));
+    cpSync(layer.packsDir, path.join(target, path.relative(layer.dir, layer.packsDir)), { recursive: true });
+  }
 }
 
 export function builtInPacksDir() {
