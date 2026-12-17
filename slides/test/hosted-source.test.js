@@ -427,8 +427,8 @@ test("a claimed comment does not wake a waiting poll, and a new open one does", 
   );
 });
 
-// Review finding: a poll's sync of comment records ran outside the write queue, so a reply being
-// written was read by the sync and then added again by the writer, showing twice.
+// A poll syncs comment records while a reply's file has landed but its writer has not yet recorded
+// it; the reply must still be held once.
 test("a reply written while a poll syncs comment records is held once", async () => {
   const files = memoryFiles();
   const { store } = await adopted(files);
@@ -436,6 +436,7 @@ test("a reply written while a poll syncs comment records is held once", async ()
   const comment = await store.addComment({ caller: VIEWER, deck: ID, slide: a.slide_id, text: "Fix" });
   await store.claimComment({ caller: ANNA, deck: ID, comment_id: comment.comment_id });
   // Hold the reply's writer just after its record file lands, as a slow storage call would.
+  /** @type {(value?: unknown) => void} */
   let release = () => {};
   const landed = new Promise((resolve) => {
     const writeIf = files.writeIf.bind(files);

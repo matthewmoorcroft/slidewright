@@ -362,7 +362,6 @@ test("a pull keeps files added here, and refuses to replace a changed deck.json 
   const refusedAsset = await cli(OWNER, ["deck", "hosted", "pull", dir]);
   assert.notEqual(refusedAsset.status, 0);
   assert.match(refusedAsset.stderr + refusedAsset.stdout, /logo\.svg/);
-  // Review finding: the hint named tools that cannot carry an asset or deck.json.
   assert.doesNotMatch(refusedAsset.stderr + refusedAsset.stdout, /apply_ops/);
   assert.match(refusedAsset.stderr + refusedAsset.stdout, /cannot take deck\.json, theme or asset changes/);
   assert.match(readFileSync(path.join(dir, "logo.svg"), "utf8"), /mine/);
