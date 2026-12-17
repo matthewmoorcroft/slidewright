@@ -6,9 +6,11 @@
 // that changes whenever its bytes do (an ETag on a volume), `readTagged` returns it, and
 // `writeIf(path, bytes, expected)` writes only while the path still has that tag, or does not
 // exist when `expected` is null. A write that finds something else throws a PreconditionFailed:
-// that is how a second instance running this code is refused instead of overwriting a deck (an
-// older build writes the record unconditionally, so during a rolling deploy it must stop before
-// the new one writes).
+// on storage with a real compare-and-set that is how a second instance running this code is
+// refused instead of overwriting a deck. A cloud volume's Files API ignores If-Match and only
+// creates a missing file atomically, so its adapter can promise that for new files alone; there
+// the app runs as one instance, and a second copy or an older build (which writes the record
+// unconditionally) must stop before the new one writes.
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -102,8 +104,8 @@ export function memoryFiles() {
 /**
  * Files in a folder on this computer. A path's tag is a hash of its bytes. A conditional write
  * compares and replaces inside one process, one at a time, so it refuses a stale writer in the
- * same process; two processes on one folder are not protected, which a platform adapter's own
- * conditional write (an If-Match on the volume) is for.
+ * same process; two processes on one folder are not protected, which takes the storage's own
+ * conditional write, where it has one.
  * @param {string} root
  */
 export function folderFiles(root) {

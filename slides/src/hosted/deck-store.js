@@ -6,9 +6,11 @@
 //   decks/<id>/meta.json          title, owner, grants, open_to_app, source, versions. It is the
 //                                 commit point: a version counts once the record naming it is
 //                                 written, with a conditional write against the tag it was read
-//                                 at, so a second instance running this code is refused, never
-//                                 overwritten (see files.js); an instance of an older build writes
-//                                 the record unconditionally, so it must stop first. A write that
+//                                 at: where the storage can compare and set, a second instance
+//                                 running this code is refused, never overwritten; a volume cannot,
+//                                 so there the app runs as one instance, and a second copy or an
+//                                 older build (which writes the record unconditionally) must stop
+//                                 first (see files.js). A write that
 //                                 fails part way leaves the previous version current. A removed
 //                                 deck's record gains removed_at before anything else is deleted,
 //                                 so a removal that fails part way still hides the deck and finishes
@@ -18,7 +20,7 @@
 //   decks/<id>/comments/e<n>.json one file per comment event (see comments.js), never rewritten
 //
 // One in-process queue serialises every change, in the order requests arrive, and reads come from
-// memory after `load()`. The conditional commit is what keeps a second writer from overwriting.
+// memory after `load()`. On storage with a real conditional write, the conditional commit also keeps a second instance from overwriting.
 import { AxiError } from "axi-sdk-js";
 
 import {
