@@ -149,9 +149,11 @@ export function resolveRef({ ref, remote, repoRoot, run = defaultRun }) {
   }
 }
 
+// `git worktree list` prints long, forward-slash paths while a temp folder can arrive as an 8.3
+// short name (C:\Users\RUNNER~1); only the native realpath expands those to one spelling.
 function sameFolder(a, b) {
   try {
-    return realpathSync(a) === realpathSync(b);
+    return realpathSync.native(a) === realpathSync.native(b);
   } catch {
     return false;
   }
