@@ -12,6 +12,6 @@ package-lock.json
 .no-mistakes/evidence/
 /.planning/
 
-# Material that stays on this machine (customer packs and decks); slidewright loads designs-local/ when it exists.
-/designs-local/
-/examples-local/
+# Material that stays on this machine (customer packs and decks); slidewright loads designs-local/ when it exists. No trailing slash: a build worktree links them as symlinks.
+/designs-local
+/examples-local

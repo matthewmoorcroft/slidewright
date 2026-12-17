@@ -23,6 +23,21 @@ pnpm run install-cli
 
 To update later, run `git pull && pnpm install` in the checkout.
 
+### Try a test build
+
+To try a branch, a tag or an open pull request before it is merged, build it beside your checkout and point `slidewright` at it:
+
+```sh
+pnpm run install-cli -- --ref pr/9              # pull request 9
+pnpm run install-cli -- --ref <branch>          # a branch
+pnpm run install-cli -- --ref v0.2.0-rc.1       # a tag
+pnpm run install-cli -- --ref stable            # the newest release tag (vX.Y.Z, never a release candidate)
+```
+
+`--ref` fetches the ref from `origin` (`--remote <name>` picks another remote; a branch that exists only in your checkout also works), makes a git worktree in `~/.slidewright/builds/<ref>` (a `/` in the ref becomes `__`), runs `pnpm install` and the build there, and links your checkout's `designs-local/` and `examples-local/` into it so local packs and decks still load. Your checkout stays on its branch. The build carries its commit in its version, so a `slidewright` server that is already running with the same version number is replaced by the test build. `slidewright --version` shows the version, the ref and the commit, for example `0.1.79 (pr/9, 1a2b3c4)`.
+
+To switch back, run `pnpm run install-cli` in your checkout (its own build again), or `--ref stable` for the newest release. Delete a build you no longer need with `git worktree remove ~/.slidewright/builds/<ref>`.
+
 **Connect your agent** once:
 
 ```sh

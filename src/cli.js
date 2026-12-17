@@ -124,6 +124,18 @@ export const VERSION =
   process.env.LAVISH_AXI_BUILD_VERSION ||
   JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
 
+// Set only by `install-cli --ref`, which builds another ref and stamps its commit into VERSION
+// ("0.2.0+1a2b3c4"); both are empty in an ordinary build.
+export const BUILD_REF = process.env.SLIDEWRIGHT_BUILD_REF || "";
+export const BUILD_COMMIT = process.env.SLIDEWRIGHT_BUILD_COMMIT || "";
+
+/** What `--version` prints: the version alone, or with its ref and commit for a build of a ref. */
+export function versionLine({ version = VERSION, ref = BUILD_REF, commit = BUILD_COMMIT } = {}) {
+  if (!commit) return version;
+  const base = version.split("+")[0];
+  return `${base} (${ref ? `${ref}, ` : ""}${commit})`;
+}
+
 export function detectInvokingAgent(env = process.env) {
   return ["CODEX_SANDBOX", "CODEX_THREAD_ID"].some((key) => Object.hasOwn(env, key)) ? "codex" : "generic";
 }
@@ -199,7 +211,7 @@ export async function run(argv) {
   // at session start), so it must never pay for state-dir creation or the telemetry
   // request drain in the `finally` below - that drain alone costs up to a full second.
   if (isVersionOnlyArgv(argv)) {
-    process.stdout.write(`${VERSION}\n`);
+    process.stdout.write(`${versionLine()}\n`);
     return;
   }
   await ensureStateDir();
@@ -2246,7 +2258,10 @@ export function createServerSpawnOptions(logFd = null) {
   return {
     detached: true,
     stdio,
-    env: { ...process.env, LAVISH_AXI_NO_OPEN: "1" },
+    // A checkout runs the server from source, where VERSION would come from package.json and miss
+    // the commit stamp this CLI was built with; the server would then never match its CLI and be
+    // replaced on every command.
+    env: { ...process.env, LAVISH_AXI_NO_OPEN: "1", LAVISH_AXI_BUILD_VERSION: VERSION },
   };
 }
 

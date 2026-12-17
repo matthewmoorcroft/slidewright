@@ -4,6 +4,12 @@ import * as esbuild from "esbuild";
 
 const packageJson = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
 
+// install-cli --ref stamps the commit into the version: the CLI replaces a running server only when
+// the version string differs, so a build of another ref with the same number must not look identical.
+const buildRef = process.env.SLIDEWRIGHT_BUILD_REF || "";
+const buildCommit = process.env.SLIDEWRIGHT_BUILD_COMMIT || "";
+const buildVersion = buildCommit ? `${packageJson.version}+${buildCommit}` : packageJson.version;
+
 await mkdir("dist", { recursive: true });
 
 await esbuild.build({
@@ -17,7 +23,9 @@ await esbuild.build({
   define: {
     "process.env.LAVISH_AXI_BUILD_UMAMI_HOST": JSON.stringify(process.env.LAVISH_AXI_UMAMI_HOST || ""),
     "process.env.LAVISH_AXI_BUILD_UMAMI_WEBSITE_ID": JSON.stringify(process.env.LAVISH_AXI_UMAMI_WEBSITE_ID || ""),
-    "process.env.LAVISH_AXI_BUILD_VERSION": JSON.stringify(packageJson.version),
+    "process.env.LAVISH_AXI_BUILD_VERSION": JSON.stringify(buildVersion),
+    "process.env.SLIDEWRIGHT_BUILD_REF": JSON.stringify(buildRef),
+    "process.env.SLIDEWRIGHT_BUILD_COMMIT": JSON.stringify(buildCommit),
   },
 });
 
