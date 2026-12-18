@@ -2465,27 +2465,30 @@ function createWarningChip(text, extraClass) {
   return chip;
 }
 
-// A hosted deck's warnings can be read by anyone who sees the deck and changed only by an editor.
+// A hosted deck's warnings can be read by anyone who sees the deck and dismissed only by an editor.
+// Queueing a fix is offered only where check_deck can read the request, which is not a review copy.
 const canActOnWarnings = !HOSTED || HOSTED.canResolve === true;
+const canQueueWarnings = !HOSTED || HOSTED.canQueueFixes === true;
 function createWarningRow(warning) {
   const row = document.createElement("div");
   row.className = "warning-row" + (warning.outstanding ? " is-outstanding" : "");
   row.dataset.warningId = warning.id;
   const pending = pendingLayoutWarningIds().has(warning.id);
   const selectable = warning.selectable && !pending && canActOnWarnings;
+  const queueable = selectable && canQueueWarnings;
   const unavailableLabel = pending ? "is queued to send" : "is already queued for a fix";
   const statusLabel = pending ? "Queued for send" : warning.status_label;
 
   const checkbox = document.createElement("input");
   checkbox.type = "checkbox";
   checkbox.className = "warning-select";
-  // A viewer of a hosted deck reads the warnings; the box keeps its column so the rows line up.
-  if (!canActOnWarnings) checkbox.style.visibility = "hidden";
-  checkbox.checked = selectable && selectedWarningIds.has(warning.id);
-  checkbox.disabled = !selectable;
+  // Where nothing can be queued the box keeps its column so the rows line up.
+  if (!canQueueWarnings) checkbox.style.visibility = "hidden";
+  checkbox.checked = queueable && selectedWarningIds.has(warning.id);
+  checkbox.disabled = !queueable;
   checkbox.setAttribute(
     "aria-label",
-    selectable
+    queueable
       ? "Select " + warning.title + " on " + warning.viewport_label
       : warning.title + " on " + warning.viewport_label + " " + unavailableLabel,
   );

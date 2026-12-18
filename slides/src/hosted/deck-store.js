@@ -913,6 +913,14 @@ export function createDeckStore(files, { now = () => new Date(), maxEvents = COM
     queueLayoutWarnings({ caller, id, warnings }) {
       return serial(async () => {
         const entry = layoutEditable(caller, id);
+        // Only check_deck reads a request, and it works only on a deck the app holds the source of.
+        if (entry.meta.source !== "hosted") {
+          throw new AxiError(
+            "This deck's source is its owner's local folder, so no agent here can act on a fix request",
+            "VALIDATION_ERROR",
+            ["The owner can make the app its source with `deck hosted adopt`"],
+          );
+        }
         const at = now().toISOString();
         const result = await changeLayout(entry, (layout) =>
           queueLayout(layout, warnings, { version: entry.meta.versions.at(-1).version, at }),

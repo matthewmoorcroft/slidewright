@@ -15,7 +15,6 @@ import {
   activeLayoutWarningCount,
   applyDiagnosticPass,
   dismissLayoutWarning,
-  hasOutstandingRepairRequest,
   isActiveLayoutWarning,
   queueLayoutWarnings,
   serializeLayoutWarning,
@@ -189,7 +188,13 @@ export function layoutForCheck(layout, version) {
     .sort((a, b) => a.viewport_class.localeCompare(b.viewport_class));
   const current = passes.filter((pass) => pass.version === version);
   const active = layout.warnings.filter(isActiveLayoutWarning).map(serializeLayoutWarning);
-  const requested = new Set(layout.warnings.filter(hasOutstandingRepairRequest).map((warning) => warning.id));
+  // `queued_at` stays set until the warning resolves, unlike the local page's outstanding test: a hosted
+  // deck has no prompt to the agent, so this flag is the only record that an editor asked for the fix.
+  const requested = new Set(
+    layout.warnings
+      .filter((warning) => isActiveLayoutWarning(warning) && warning.queued_at)
+      .map((warning) => warning.id),
+  );
   const behind = active.filter((warning) => warning.last_seen_revision !== version);
   const note = !passes.length
     ? "No browser has measured this deck yet: open its Edit page in a browser as an editor, then call check_deck again"

@@ -156,7 +156,7 @@ export function commentFromPrompt(prompt) {
  * follows the deck through its state route.
  * `exports` shows the Export menu, which the page asks the app for (PDF, PowerPoint and GIF).
  * @param {{ deck: { id: string, title: string }, html: string, version: number, you: string,
- *   access: string, canResolve: boolean, canEdit?: boolean, history: boolean,
+ *   access: string, canResolve: boolean, canEdit?: boolean, canQueueFixes?: boolean, history: boolean,
  *   chat: ReturnType<typeof chatState>, people?: string[], exports?: boolean, layout?: any[] }} view
  *   `history` is whether the top bar's History item opens the deck's History page for this person.
  *   `canEdit` is set for a hosted deck whose caller has CAN_EDIT: its page then sends toolbar
@@ -171,6 +171,7 @@ export function editPage({
   access,
   canResolve,
   canEdit = false,
+  canQueueFixes = false,
   history,
   chat,
   people = [],
@@ -203,6 +204,7 @@ export function editPage({
         history,
         people,
         exports,
+        canQueueFixes,
         stateUrl: `/api/${encodeURIComponent(deck.id)}/state`,
         toolbarUrl: canEdit ? `/api/decks/${encodeURIComponent(deck.id)}/toolbar` : "",
       },

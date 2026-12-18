@@ -453,6 +453,8 @@ export function createHostedServer({
           canResolve,
           history: can(caller, view.meta, "publish") && view.meta.source === "hosted",
           canEdit: canEditToolbar(caller, view.meta),
+          // A fix request is read only by check_deck, which works on decks the app holds the source of.
+          canQueueFixes: canResolve && view.meta.source === "hosted",
           chat: state,
           people: store.people(caller, id),
           exports: Boolean(exporter),

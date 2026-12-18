@@ -74,9 +74,9 @@ const pass = (version, findings, { width = 1440, complete = true, targetPresence
 const check = (store, caller = EDITOR) => lintHostedDeck(store.workingCopy(caller, ID));
 
 /** A new version of the deck: the first slide skipped. */
-async function publishNewVersion(store) {
+async function publishNewVersion(store, skip = true) {
   const [slide] = store.workingCopy(OWNER, ID).slides;
-  const items = [{ n: 1, target: { type: "slide-op", op: "skip", slide_id: slide.slide_id, skip: true } }];
+  const items = [{ n: 1, target: { type: "slide-op", op: "skip", slide_id: slide.slide_id, skip } }];
   return store.change({
     caller: OWNER,
     deck: ID,
@@ -347,6 +347,76 @@ test("anyone who can see the deck reads its warnings; only an editor dismisses o
     [[second.id, true]],
     "the dismissed warning is gone and the queued one is a repair request for the agent",
   );
+});
+
+// Intent: a hosted deck has no prompt to an agent, so the repair_requested flag is the only record
+// that an editor asked for a fix; it must outlast another editor's unrelated edit and re-measure.
+test("an editor's fix request stays on check_deck after an unrelated new version is measured with the finding still there", async () => {
+  const { post, body, store } = await served();
+  await post(EDITOR, "layout-diagnostics", pass(1, [CLIPPED]));
+  const [warning] = body(await post(EDITOR, "layout-warnings/queue", { ids: [] })).warnings;
+  await post(EDITOR, "layout-warnings/queue", { ids: [warning.id] });
+  await publishNewVersion(store);
+  await post(EDITOR, "layout-diagnostics", pass(2, [CLIPPED]));
+  const report = await check(store);
+  assert.deepEqual(
+    report.layout.warnings.map((entry) => [entry.id, entry.status, entry.repair_requested]),
+    [[warning.id, "recurring", true]],
+  );
+  await publishNewVersion(store, false);
+  await post(EDITOR, "layout-diagnostics", pass(3, []));
+  assert.deepEqual((await check(store)).layout.warnings, [], "a request ends when the warning is gone");
+});
+
+// Intent: the page must not offer a fix request that nothing reads; check_deck refuses a deck whose
+// source is its owner's local folder (a review copy).
+test("a review copy refuses fix requests and its page offers none, while measuring and dismissing still work", async () => {
+  const files = memoryFiles();
+  clock = 0;
+  const store = createDeckStore(files, { now: tick });
+  await store.publish({ caller: OWNER, id: ID, files: deckFiles, grants: GRANTS, note: "First" });
+  const { handle } = createHostedServer({
+    store,
+    identify: (headers) => callerFromHeaders(headers, ["x-forwarded-email"]),
+    allowedOrigins: [ORIGIN],
+    serverInfo: { name: "test-review", version: "0" },
+  });
+  const send = (caller, route, value) =>
+    handle({
+      method: "POST",
+      url: `/api/${ID}/${route}`,
+      headers: { "x-forwarded-email": caller.principal, "content-type": "application/json", origin: ORIGIN },
+      body: Buffer.from(JSON.stringify(value)),
+    });
+  const answer = (res) => JSON.parse(res.body.toString("utf8"));
+  assert.equal(answer(await send(EDITOR, "layout-diagnostics", pass(1, [CLIPPED, OVERFLOW]))).status, "recorded");
+  const [first, second] = answer(
+    await handle({
+      method: "GET",
+      url: `/api/${ID}/layout-warnings`,
+      headers: { "x-forwarded-email": EDITOR.principal },
+    }),
+  ).warnings;
+  assert.equal((await send(EDITOR, "layout-warnings/queue", { ids: [first.id] })).status, 400);
+  assert.equal(answer(await send(EDITOR, "layout-warnings/dismiss", { id: second.id })).status, "dismissed");
+  const flag = async (caller) => {
+    const page = await handle({
+      method: "GET",
+      url: `/deck/${ID}/edit`,
+      headers: { "x-forwarded-email": caller.principal, accept: "text/html" },
+    });
+    return JSON.parse(cheerio.load(page.body.toString("utf8"))("#lavish-session").text()).hosted.canQueueFixes;
+  };
+  assert.equal(await flag(EDITOR), false);
+  assert.equal(await flag(OWNER), false);
+
+  const adoptedDeck = await served();
+  const adoptedFlag = async (caller) => {
+    const page = await adoptedDeck.get(caller, `/deck/${ID}/edit`, { accept: "text/html" });
+    return JSON.parse(cheerio.load(page.body.toString("utf8"))("#lavish-session").text()).hosted.canQueueFixes;
+  };
+  assert.equal(await adoptedFlag(EDITOR), true);
+  assert.equal(await adoptedFlag(VIEWER), false);
 });
 
 test("the state the page polls carries a stamp that moves when a measurement lands, and the page's first paint has the warnings", async () => {

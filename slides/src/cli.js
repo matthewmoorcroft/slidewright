@@ -385,7 +385,9 @@ Hosted decks (a hosting app holds the deck, so people and agents edit and commen
        the hash you read for every slide you touch. A change is refused only when a slide it
        touches changed since; read it again and repeat. Each change is a version with your name,
        the time, the slides touched and a note (list_versions, restore_version)
-    3. check_deck (lint), and \`hosted pull\` then \`check\` here for the layout checks
+    3. check_deck: lint, plus the newest layout findings an editor's Edit page measured (layout_checked
+       says whether they are of the current version). When layout_checked is false, have an editor open
+       the Edit page, or run \`hosted pull\` then \`check\` here to measure
     4. resolve_comment, with a short note (reopen_comment undoes it)
 
 History (snapshots/ in the deck folder: full copies, never deleted, indexed in INDEX.md):
