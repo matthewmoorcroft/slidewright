@@ -41,7 +41,13 @@ const CLIPPED = {
   overflowPx: 27,
   severity: "error",
 };
-const OVERFLOW = { selector: "html", kind: "page-horizontal-overflow", axis: "horizontal", overflowPx: 120, severity: "error" };
+const OVERFLOW = {
+  selector: "html",
+  kind: "page-horizontal-overflow",
+  axis: "horizontal",
+  overflowPx: 120,
+  severity: "error",
+};
 
 let clock = 0;
 const tick = () => new Date(Date.UTC(2026, 11, 14, 12, 0, clock++));

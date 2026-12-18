@@ -46,6 +46,7 @@ export function parseLayout(bytes) {
   if (!bytes) return emptyLayout();
   try {
     const record = JSON.parse(bytes.toString("utf8"));
+    /** @type {Record<string, LayoutPass>} */
     const passes = {};
     for (const [viewportClass, pass] of Object.entries(record?.passes ?? {})) {
       if (pass && Number.isInteger(pass.version) && typeof pass.at === "string") passes[viewportClass] = pass;
@@ -91,7 +92,9 @@ export function foldLayoutReport(layout, report, { version, at }) {
   const previousPass = layout.passes[viewportClass];
   // Only a pass that finished says the page was measured; a failed one leaves the warnings
   // `unverified` and the earlier pass standing.
-  const measured = complete ? { version, at, viewport_width: viewportWidth, complete, target_presence_complete: targetPresenceComplete } : null;
+  const measured = complete
+    ? { version, at, viewport_width: viewportWidth, complete, target_presence_complete: targetPresenceComplete }
+    : null;
   const sameAsBefore =
     !measured ||
     (previousPass?.version === version &&
