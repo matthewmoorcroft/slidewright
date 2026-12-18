@@ -2,20 +2,19 @@
 // the app's Edit page, and a note typed there stays with the person's own agent. Intent: SLID-47's
 // approved piece 2D, "hosted-decks-in-app".
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFile } from "node:child_process";
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
 import { test } from "node:test";
+
+import { decode } from "@toon-format/toon";
 
 import { VERSION } from "../../src/cli.js";
 import { serve } from "../../src/server.js";
-import { HOSTED_TOKEN_COMMAND_ENV, HOSTED_URL_ENV } from "../src/identity.js";
-import { localNotesOf } from "../src/poll.js";
-import { runHostedPoll } from "../src/hosted/publish.js";
+import { HOSTED_TOKEN_COMMAND_ENV, HOSTED_URL_ENV, PORT_ENV } from "../src/identity.js";
 import { runReview } from "../src/review.js";
 import { runNew } from "../src/scaffold.js";
 
@@ -42,7 +41,7 @@ async function startLocal(t, app) {
   process.env[HOSTED_URL_ENV] = app.url;
   process.env[HOSTED_TOKEN_COMMAND_ENV] = "echo token";
   t.after(() => {
-    for (const key of [HOSTED_URL_ENV, HOSTED_TOKEN_COMMAND_ENV, "SLIDEWRIGHT_STATE_DIR"]) {
+    for (const key of [HOSTED_URL_ENV, HOSTED_TOKEN_COMMAND_ENV, PORT_ENV, "SLIDEWRIGHT_STATE_DIR"]) {
       if (saved[key] === undefined) delete process.env[key];
       else process.env[key] = saved[key];
     }
@@ -56,6 +55,7 @@ async function startLocal(t, app) {
     detectTailscale: null,
   });
   t.after(() => server.close());
+  process.env[PORT_ENV] = String(server.port);
   const base = `http://127.0.0.1:${server.port}`;
 
   async function deck(name, hosted) {
@@ -95,33 +95,25 @@ test("the Edit page of a deck whose source is the folder shows no notice", async
   assert.doesNotMatch(page, /hostedNotice/);
 });
 
-/**
- * `slidewright poll` for the test server: a child that asks the server's real poll route and prints
- * it with the CLI's own writer, so the capture reaches the file the way a real poll's does.
- */
-function pollAgainst(base) {
-  const script = `
-    import { createPollOutput } from ${JSON.stringify(pathToFileURL(path.resolve("src/cli.js")).href)};
-    import { encode } from "@toon-format/toon";
-    const [file, timeoutMs] = process.argv.slice(1);
-    const response = await (await fetch(${JSON.stringify(base)} + "/api/poll?file=" + encodeURIComponent(file) + "&timeoutMs=" + timeoutMs)).json();
-    process.stdout.write(encode(createPollOutput({ file, response })));
-  `;
-  return (args, fd) => {
-    const child = spawn(
+/** `slidewright deck poll` as an agent runs it, against the test server on its port. */
+function deckPoll(deckDir, ...flags) {
+  return new Promise((resolve, reject) => {
+    execFile(
       process.execPath,
-      ["--input-type=module", "-e", script, args[0], args[args.indexOf("--timeout-ms") + 1]],
-      {
-        stdio: ["ignore", fd, "inherit"],
-        cwd: path.resolve("."),
-      },
+      [path.resolve("bin/slidewright.js"), "deck", "poll", deckDir, "--timeout-ms", "4000", ...flags],
+      { env: process.env, cwd: path.resolve(".") },
+      (error, stdout) => (stdout ? resolve(decode(stdout)) : reject(error)),
     );
-    return {
-      pid: child.pid,
-      kill: (signal) => child.kill(signal),
-      done: new Promise((resolve) => child.once("exit", (code, signal) => resolve({ code, signal }))),
-    };
-  };
+  });
+}
+
+async function queueNote(base, key, text) {
+  const queued = await fetch(`${base}/api/${key}/prompts`, {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: base },
+    body: JSON.stringify({ prompts: [{ prompt: text, tag: "message" }] }),
+  });
+  assert.equal(queued.status, 200);
 }
 
 test("`deck poll` on a deck the app holds returns a note typed on its Edit page and never sends it to the app", async (t) => {
@@ -129,19 +121,9 @@ test("`deck poll` on a deck the app holds returns a note typed on its Edit page 
   const { base, deck } = await startLocal(t, app);
   const { key, deckDir } = await deck("private-notes", { url: app.url, id: "private-notes" });
   const typed = "Make the title shorter";
+  await queueNote(base, key, typed);
 
-  const queued = await fetch(`${base}/api/${key}/prompts`, {
-    method: "POST",
-    headers: { "content-type": "application/json", origin: base },
-    body: JSON.stringify({ prompts: [{ prompt: typed, tag: "message" }] }),
-  });
-  assert.equal(queued.status, 200);
-
-  const polled = await runHostedPoll(
-    deckDir,
-    { "timeout-ms": "5000" },
-    { localNotes: localNotesOf(deckDir, { spawnPoll: pollAgainst(base) }) },
-  );
+  const polled = await deckPoll(deckDir);
   assert.deepEqual(
     polled.local_notes.prompts.map((prompt) => prompt.prompt),
     [typed],
@@ -150,4 +132,42 @@ test("`deck poll` on a deck the app holds returns a note typed on its Edit page 
     app.requests.every((request) => request.startsWith("GET /api/decks/private-notes/comments")),
     `the app was only asked for comments, got ${app.requests.join(", ")}`,
   );
+  // The agent's one instruction is the outer one: the local round's own steps point at the local
+  // folder and at a reply the hosted poll refuses.
+  assert.equal(polled.local_notes.next_step, undefined);
+  assert.doesNotMatch(polled.next_step, /agent-reply|deck review/);
+  assert.match(polled.next_step, /--ack/);
+});
+
+test("`deck poll --ack` on a deck the app holds returns a note that arrived meanwhile instead of dropping it", async (t) => {
+  const app = await startApp(t);
+  const { base, deck } = await startLocal(t, app);
+  const { key, deckDir } = await deck("ack-notes", { url: app.url, id: "ack-notes" });
+  await queueNote(base, key, "First note");
+  const first = await deckPoll(deckDir);
+  assert.equal(first.local_notes.prompts[0].prompt, "First note");
+
+  await queueNote(base, key, "Second note");
+  const acknowledged = await deckPoll(deckDir, "--ack");
+  assert.deepEqual(
+    acknowledged.local_notes.prompts.map((prompt) => prompt.prompt),
+    ["Second note"],
+  );
+  assert.equal(acknowledged.local_notes.redelivered, false);
+});
+
+test("`deck poll` on a deck the app holds starts no local server when none is running", async (t) => {
+  const app = await startApp(t);
+  const { deck } = await startLocal(t, app);
+  const { deckDir } = await deck("no-server", { url: app.url, id: "no-server" });
+  // A port nothing listens on: the poll must still return, and must not leave a server there.
+  const probe = http.createServer();
+  await new Promise((resolve) => probe.listen(0, "127.0.0.1", () => resolve(undefined)));
+  const idle = /** @type {import("node:net").AddressInfo} */ (probe.address()).port;
+  await new Promise((resolve) => probe.close(() => resolve(undefined)));
+  process.env[PORT_ENV] = String(idle);
+
+  const polled = await deckPoll(deckDir);
+  assert.equal(polled.status, "timeout");
+  await assert.rejects(fetch(`http://127.0.0.1:${idle}/health`), "no server was started on the idle port");
 });
