@@ -82,7 +82,7 @@ export async function applyToolbarEdits(store, caller, deck, request) {
 /**
  * Undo the caller's latest toolbar change by restoring the version before it, as a new version.
  * Refused when the deck has moved on or the change was someone else's: an agent's
- * restore_version brings back older versions.
+ * restore_version, or the History page, brings back older versions.
  * @param {{ version?: unknown }} request the version the change being undone made
  */
 export async function undoToolbarEdit(store, caller, deck, request) {
@@ -91,7 +91,7 @@ export async function undoToolbarEdit(store, caller, deck, request) {
     throw new AxiError(
       "Undo can only take back your own latest change while nobody has changed the deck since",
       "CONFLICT",
-      ["Reload the page; an agent can bring back older versions with restore_version"],
+      ["Reload the page; the History page or an agent's restore_version brings back older versions"],
     );
   }
   const restored = await store.restoreVersion({
