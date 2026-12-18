@@ -36,8 +36,8 @@ const INSTRUCTIONS = [
   "touches changed since you read it, so read that slide again and repeat the change if it still",
   "applies; edits to other slides never collide. Every change is a new version with your name, the",
   "time, the slides touched and a note (list_versions); restore_version goes back, as a new version.",
-  "check_deck runs the deck's lint; layout measurements need Chrome, on your own computer after",
-  "`slidewright deck hosted pull`. release_comment gives a claim up; reopen_comment puts a resolved",
+  "check_deck runs the deck's lint and returns the layout findings an editor's browser last measured",
+  "on the deck's Edit page (the app runs no browser itself). release_comment gives a claim up; reopen_comment puts a resolved",
   "comment back if the fix was not right (the person who wrote the comment may reopen it too).",
   "If you manage the deck (CAN_MANAGE), who_has_access lists who holds what and share_deck gives, changes",
   "or takes away access for people and groups, or opens the deck to everyone who can open the app;",
@@ -229,7 +229,7 @@ export const MCP_TOOLS = [
   {
     name: "check_deck",
     description:
-      "Lint a hosted deck against its design pack's rules, its own rules and its structure (needs CAN_EDIT). Layout measurements need Chrome and are not run here: use `slidewright deck check` on your own computer after `deck hosted pull`.",
+      "Lint a hosted deck against its design pack's rules, its own rules and its structure (needs CAN_EDIT). It also returns the layout findings the deck's Edit page last measured in an editor's browser; the app runs no browser itself, so layout_checked is true only when that measurement is of the deck's current version and the note says what to do otherwise.",
     inputSchema: { type: "object", properties: { deck: DECK_ARG }, required: ["deck"], additionalProperties: false },
     annotations: { readOnlyHint: true },
   },

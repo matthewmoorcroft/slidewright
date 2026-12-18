@@ -50,6 +50,7 @@ import {
 } from "./review-page.js";
 import { applyToolbarEdits, toolbarState, undoToolbarEdit } from "./toolbar.js";
 import { PUBLISH_LIMITS, assertDeckFilePath, heldFields, notFound } from "./deck-store.js";
+import { LAYOUT_REPORT_MAX_BYTES } from "./layout.js";
 
 // Base64 grows a body by a third; leave room for the JSON around the files.
 export const MAX_BODY_BYTES = Math.ceil(PUBLISH_LIMITS.maxBytes * 1.4) + 64 * 1024;
@@ -328,7 +329,7 @@ export function createHostedServer({
   async function handleDeckApi({ method, id, route, body, caller }) {
     if (method === "GET" && route === "state") {
       const { version, state } = reviewState(caller, id);
-      return json(200, { version, ...state });
+      return json(200, { version, ...state, layout_stamp: store.layoutRecords(caller, id).stamp });
     }
     const comment = /^comments\/([^/]+)\/(replies|resolve|reopen|assign|give-to-my-agent)$/.exec(route);
     if (method === "POST" && comment) {
@@ -363,6 +364,29 @@ export function createHostedServer({
       const acknowledged = notes.flatMap((note) => (note.client_id ? [note.client_id] : []));
       const { version, state } = reviewState(caller, id);
       return json(200, { version, ...state, ack_ids: acknowledged });
+    }
+    // The layout inbox. Every route starts at the store's own check: reading needs the deck to be
+    // visible, and reporting, dismissing and queueing need CAN_EDIT. A report names the version the
+    // page measured, so a pass that arrives after a new version is answered `stale`.
+    if (method === "GET" && route === "layout-warnings") {
+      return json(200, store.layoutWarnings(caller, id));
+    }
+    if (method === "POST" && route === "layout-diagnostics") {
+      if (body.length > LAYOUT_REPORT_MAX_BYTES) throw new AxiError("That request is too large", "TOO_LARGE");
+      const result = await store.recordLayout({ caller, id, report: body.length ? parseJson(body) : {} });
+      return json(200, {
+        status: result.status,
+        active_count: result.warnings.filter((warning) => warning.active).length,
+        warnings: result.warnings,
+      });
+    }
+    if (method === "POST" && route === "layout-warnings/dismiss") {
+      const request = jsonBody(body);
+      return json(200, await store.dismissLayoutWarning({ caller, id, warning: request.id }));
+    }
+    if (method === "POST" && route === "layout-warnings/queue") {
+      const request = jsonBody(body);
+      return json(200, await store.queueLayoutWarnings({ caller, id, warnings: request.ids }));
     }
     // The page's load handshake: the app keeps no per-tab state, so every answer names the
     // newest version and a token that tells one load of it from the next.
@@ -429,9 +453,12 @@ export function createHostedServer({
           canResolve,
           history: can(caller, view.meta, "publish") && view.meta.source === "hosted",
           canEdit: canEditToolbar(caller, view.meta),
+          // A fix request is read only by check_deck, which works on decks the app holds the source of.
+          canQueueFixes: canResolve && view.meta.source === "hosted",
           chat: state,
           people: store.people(caller, id),
           exports: Boolean(exporter),
+          layout: store.layoutRecords(caller, id).records,
         }),
         EDIT_PAGE_POLICY,
         { "x-frame-options": "DENY" },
@@ -740,7 +767,7 @@ export function createHostedServer({
       }
 
       const deckApi =
-        /^\/api\/([^/]+)\/(state|prompts|chrome-loads\/begin|artifact-loads\/begin|comments\/[^/]+\/(?:replies|resolve|reopen|assign|give-to-my-agent))$/.exec(
+        /^\/api\/([^/]+)\/(state|prompts|layout-warnings(?:\/dismiss|\/queue)?|layout-diagnostics|chrome-loads\/begin|artifact-loads\/begin|comments\/[^/]+\/(?:replies|resolve|reopen|assign|give-to-my-agent))$/.exec(
           pathname,
         );
       if (deckApi) {
