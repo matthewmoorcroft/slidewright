@@ -3027,7 +3027,7 @@ export function createChromeHtml(
   // History item works only where the app can restore the deck for this person (`hosted.history`),
   // and `hosted.exports` adds the Export menu, which the app itself answers.
   const deckNav = hosted
-    ? { id: hosted.deck.id, title: hosted.deck.title, design: null }
+    ? { id: hosted.deck.id, title: hosted.deck.title, design: null, hosted: null }
     : deckNavContext(session.file);
   const off = hosted ? " hidden" : "";
   const sessionJson = jsonScript({
