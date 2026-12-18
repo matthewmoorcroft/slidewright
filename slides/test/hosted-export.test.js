@@ -16,7 +16,7 @@ import {
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { createDeckStore, memoryFiles } from "../src/hosted/deck-store.js";
 import { allowedExportUrl, createHostedExporter } from "../src/hosted/export.js";
@@ -223,7 +223,7 @@ test("an exporter failure is a failed job that names no folder on the server, an
   const { answer } = await exportAs(VIEWER, { format: "pdf" });
   const failed = parse(answer);
   assert.equal(failed.state, "failed");
-  assert.equal(failed.error, "No Chrome to render the deck/deck.html with");
+  assert.equal(failed.error, `No Chrome to render ${path.join("the deck", "deck.html")} with`);
   assert.ok(!failed.error.includes(os.tmpdir()));
   assert.equal(closed.length, 1);
   exporter.dispose();
@@ -359,8 +359,10 @@ test("the presenter page a GIF is recorded from loads as a page and as nothing e
 });
 
 test("a job's page may load its own deck folder and what it makes itself, and nothing else", () => {
-  const roots = ["/tmp/slidewright-export-a1/job-1/deck"];
-  const deck = "file:///tmp/slidewright-export-a1/job-1/deck";
+  const root = path.join(os.tmpdir(), "slidewright-export-a1", "job-1", "deck");
+  const roots = [root];
+  const deck = pathToFileURL(root).href;
+  const sibling = pathToFileURL(path.join(os.tmpdir(), "slidewright-export-a1")).href;
   for (const url of [
     `${deck}/deck.html`,
     `${deck}/theme/font%20one.woff2`,
@@ -373,8 +375,8 @@ test("a job's page may load its own deck folder and what it makes itself, and no
   }
   for (const url of [
     "file:///proc/self/environ",
-    "file:///tmp/slidewright-export-a1/job-2/deck/deck.html",
-    "file:///tmp/slidewright-export-a1/job-1/deck-other/secret.txt",
+    `${sibling}/job-2/deck/deck.html`,
+    `${sibling}/job-1/deck-other/secret.txt`,
     `${deck}/../../job-2/deck/deck.html`,
     `${deck}/%2e%2e/%2e%2e/job-2/deck/deck.html`,
     `${deck}/..%2fsecret`,
