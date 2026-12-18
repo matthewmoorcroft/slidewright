@@ -563,11 +563,12 @@ export function deckExportClient(config) {
             headers: { accept: "application/json" },
           });
           const next = await response.json().catch(() => ({}));
-          if (next.state === "failed") {
+          if (response.ok && next.state === "failed") {
             failed(format, next.error || "Export failed", next);
             return;
           }
-          data = next.state === "done" ? next : { job: data.job };
+          // A poll the app refuses (the job is gone after a restart) ends the wait with the app's words.
+          data = !response.ok || next.state === "done" ? next : { job: data.job };
         }
         if (!response.ok) {
           failed(format, data.error || `Export failed (${response.status})`, data);

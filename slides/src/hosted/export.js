@@ -13,11 +13,12 @@
 //   - A job exports the version that was current when it started, written to a folder of its own
 //     (the exporter reads a deck from a folder), and that folder goes with the job's file after
 //     `keepMs`. Nothing is written back to the deck or its history.
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { copyFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
+import { fileURLToPath } from "node:url";
 
 import { AxiError } from "axi-sdk-js";
 
@@ -49,6 +50,88 @@ export const EXPORT_LIMITS = Object.freeze({
 const DECK_JSON = "deck.json";
 
 /**
+ * A deck keeps its scripts, and the local exporter loads it from file:// with file access between
+ * files switched on (fonts need it). On a person's own computer that is their own deck in their own
+ * browser; in the app anyone who can edit a deck could otherwise read the server's files or reach
+ * its network from a script and draw what it read onto a slide. So every page a job opens may load
+ * only the job's own deck folder, plus data: and blob: for what the page makes itself.
+ * @param {string[]} roots folders the page may read, as the server names them and as the disk does
+ */
+export function allowedExportUrl(url, roots, { navigation = false } = {}) {
+  if (/^(?:data|blob|about):/i.test(url)) return true;
+  if (!url.startsWith("file:")) return false;
+  let file;
+  try {
+    file = fileURLToPath(url);
+  } catch {
+    return false;
+  }
+  if (roots.some((root) => file === root || file.startsWith(root + path.sep))) return true;
+  return navigation && isRecordingDocument(file);
+}
+
+/**
+ * A GIF is recorded from a presenter page the exporter writes beside the deck, in a scratch folder
+ * of its own (`record.js`). That page is the one document a job opens from outside the deck's
+ * folder, and only as the page itself: a script in the deck can neither write there nor load it
+ * as a frame or a resource.
+ */
+function isRecordingDocument(file) {
+  const scratch = path.dirname(file);
+  const parents = new Set([os.tmpdir(), realpathSync(os.tmpdir())]);
+  return (
+    path.basename(file) === "present.html" &&
+    /^slidewright-record-/.test(path.basename(scratch)) &&
+    parents.has(path.dirname(scratch))
+  );
+}
+
+/** Every spelling of these folders, longest first, so a longer path is cleaned before its parent. */
+function folderNames(...dirs) {
+  const names = new Set(dirs);
+  for (const dir of dirs) {
+    try {
+      names.add(realpathSync(dir));
+    } catch {
+      // The folder is already gone; only its given spelling can appear.
+    }
+  }
+  return [...names].sort((a, b) => b.length - a.length);
+}
+
+/**
+ * Hold every page the exporter opens on `browser` to `allowedExportUrl` before it loads anything,
+ * and close any window a deck script opens, which would otherwise be a page nothing holds.
+ * @param {any} browser
+ * @param {string} deckDir
+ */
+export function confineBrowser(browser, deckDir) {
+  const roots = [...new Set([deckDir, realpathSync(deckDir)])];
+  const open = browser.newPage.bind(browser);
+  browser.newPage = async (...args) => {
+    const page = await open(...args);
+    await page.evaluateOnNewDocument(() => {
+      globalThis.open = () => null;
+    });
+    await page.setRequestInterception(true);
+    page.on("request", (request) => {
+      const navigation = request.isNavigationRequest() && request.frame() === page.mainFrame();
+      if (allowedExportUrl(request.url(), roots, { navigation })) void request.continue().catch(() => {});
+      else void request.abort("blockedbyclient").catch(() => {});
+    });
+    return page;
+  };
+  browser.on("targetcreated", (target) => {
+    if (target.type() === "page" && target.opener()) {
+      void target
+        .page()
+        .then((popup) => popup?.close())
+        .catch(() => {});
+    }
+  });
+}
+
+/**
  * @param {{
  *   store: ReturnType<typeof import("./deck-store.js").createDeckStore>,
  *   launch?: () => Promise<any>,
@@ -73,6 +156,8 @@ export function createHostedExporter({
   const jobs = new Map();
   /** @type {any[]} */
   const waiting = [];
+  /** @type {Set<ReturnType<typeof setTimeout>>} */
+  const sweepers = new Set();
   let running = 0;
 
   const downloadUrl = (deck, format, slide) =>
@@ -119,6 +204,7 @@ export function createHostedExporter({
     try {
       job.version = await materialize(job.caller, job.deck, deckDir);
       browser = await launch();
+      confineBrowser(browser, deckDir);
       const timeout = new Promise((_, reject) => {
         timer = setTimeout(
           () => reject(new AxiError("The export took too long and was stopped", "TIMEOUT")),
@@ -149,8 +235,12 @@ export function createHostedExporter({
         help: error instanceof AxiError ? (error.suggestions ?? []) : [],
         code: error instanceof AxiError ? error.code : "SERVER_ERROR",
       };
-      // The exporter's own messages name folders on this machine; a person sees only the cause.
-      job.error.message = job.error.message.split(deckDir).join("the deck");
+      // The exporter's own messages name folders on this machine, as given and as the disk spells
+      // them (a temp folder can be a link); a person sees only the cause.
+      const deckNames = new Set(folderNames(deckDir));
+      for (const dir of folderNames(deckDir, job.dir, root)) {
+        job.error.message = job.error.message.split(dir).join(deckNames.has(dir) ? "the deck" : "the server");
+      }
     } finally {
       clearTimeout(timer);
       // A browser that is still busy after a timeout is closed here, so no Chrome outlives its job.
@@ -160,6 +250,13 @@ export function createHostedExporter({
       // so the sweep never sees a finished job with no finishing time.
       job.finishedAt = now();
       job.state = outcome;
+      // A file is gone after `keepMs` even when no one asks for an export again.
+      const sweeper = setTimeout(() => {
+        sweepers.delete(sweeper);
+        sweep();
+      }, cap.keepMs + 1000);
+      sweeper.unref();
+      sweepers.add(sweeper);
     }
   }
 
@@ -185,7 +282,7 @@ export function createHostedExporter({
           job.caller.principal === caller.principal &&
           job.deck === deck &&
           job.format === format &&
-          (format !== "gif" || job.slide === slide),
+          (format !== "gif" || slide === undefined || job.slide === slide),
       )
       .sort((a, b) => b.finishedAt - a.finishedAt)[0];
 
@@ -225,10 +322,7 @@ export function createHostedExporter({
           };
         }
       }
-      const gifJob = [...jobs.values()]
-        .filter((job) => job.state === "done" && job.format === "gif" && job.deck === id)
-        .filter((job) => job.caller.principal === caller.principal)
-        .sort((a, b) => b.finishedAt - a.finishedAt)[0];
+      const gifJob = latest(caller, id, "gif");
       return {
         title: view.meta.title,
         files,
@@ -309,6 +403,8 @@ export function createHostedExporter({
     /** Stop accepting work and remove every file; for tests and for a clean shutdown. */
     dispose() {
       waiting.length = 0;
+      for (const sweeper of sweepers) clearTimeout(sweeper);
+      sweepers.clear();
       rmSync(root, { recursive: true, force: true });
       jobs.clear();
     },

@@ -21,6 +21,7 @@ import { DERIVED_COPY_NOTE } from "../export.js";
 import { deckExportClient } from "../export-routes.js";
 import { isOpaqueOriginFontLoad } from "../font-cors.js";
 import { createSdkJs } from "../../../src/server.js";
+import { HOSTED_EXPORT_FORMATS } from "./export.js";
 import { createAssets } from "./assets.js";
 import { COMMENT_LIMITS } from "./comments.js";
 import { HISTORY_CONTENT_SECURITY_POLICY, historyListPage, historyVersionPage } from "./history-page.js";
@@ -654,7 +655,7 @@ export function createHostedServer({
       if (site === "cross-site" || site === "same-site") throw new AxiError("Cross-site request refused", "FORBIDDEN");
       const format = decodeURIComponent(route[3]);
       const slide = Number(search.get("slide"));
-      if (!["pdf", "pptx", "gif"].includes(format) || (format === "gif" && !Number.isInteger(slide))) {
+      if (!HOSTED_EXPORT_FORMATS.includes(format) || (format === "gif" && !Number.isInteger(slide))) {
         throw new AxiError("No such export", "NOT_FOUND");
       }
       const file = exporter.download(caller, id, format, slide);

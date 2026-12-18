@@ -3,14 +3,23 @@
 // handler in process and stand a recording exporter in for Chrome; the real Chrome journey is in
 // hosted-export.browser.test.js.
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { createDeckStore, memoryFiles } from "../src/hosted/deck-store.js";
-import { createHostedExporter } from "../src/hosted/export.js";
+import { allowedExportUrl, createHostedExporter } from "../src/hosted/export.js";
 import { callerFromHeaders, createHostedServer } from "../src/hosted/server.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -70,7 +79,14 @@ async function setup({ exportImpl, limits, now, launch, tmpRoot } = {}) {
     limits,
     now,
     tmpRoot,
-    launch: launch ?? (async () => ({ close: async () => closed.push(true) })),
+    launch:
+      launch ??
+      (async () => ({
+        // Only what confineBrowser touches before the exporter runs; the exporter is a stand-in here.
+        newPage: async () => ({ evaluateOnNewDocument() {}, setRequestInterception() {}, on() {} }),
+        on() {},
+        close: async () => closed.push(true),
+      })),
   });
   const server = createHostedServer({
     store,
@@ -213,6 +229,32 @@ test("an exporter failure is a failed job that names no folder on the server, an
   exporter.dispose();
 });
 
+test("an exporter failure names no server folder in any spelling of it", async () => {
+  const failing = async (deckDir) => {
+    const job = path.dirname(deckDir);
+    throw new Error(`cannot write ${job}/a and ${realpathSync(job)}/b`);
+  };
+  const { exportAs, exporter } = await setup({ exportImpl: failing });
+  const { answer } = await exportAs(VIEWER, { format: "pdf" });
+  const message = parse(answer).error;
+  assert.equal(message, "cannot write the server/a and the server/b");
+  exporter.dispose();
+});
+
+test("a finished export's folder is removed after the keeping time with no further request", async () => {
+  const tmpRoot = mkdtempSync(path.join(os.tmpdir(), "hosted-export-sweep-"));
+  const { exportImpl } = recordingExporter();
+  const { exportAs, exporter } = await setup({ exportImpl, tmpRoot, limits: { keepMs: 10 } });
+  await exportAs(VIEWER, { format: "pdf" });
+  const [appFolder] = readdirSync(tmpRoot);
+  assert.equal(readdirSync(path.join(tmpRoot, appFolder)).length, 1, "the finished job's folder is held");
+  // The sweep fires keepMs plus a second after the job ends; nothing asks the app in between.
+  await new Promise((resolve) => setTimeout(resolve, 1300));
+  assert.deepEqual(readdirSync(path.join(tmpRoot, appFolder)), []);
+  exporter.dispose();
+  rmSync(tmpRoot, { recursive: true, force: true });
+});
+
 test("an export that runs too long is stopped and its Chrome closed", async () => {
   const never = () => new Promise(() => {});
   const { exportAs, exporter, closed } = await setup({ exportImpl: never, limits: { runMs: 30 } });
@@ -298,4 +340,51 @@ test("the hosted Edit page shows the Export menu only when the app can export", 
   });
   const without = await bare.handle({ method: "GET", url: `/deck/${ID}/edit`, headers: as(OWNER) });
   assert.doesNotMatch(without.body.toString(), /data-export-menu/);
+});
+
+test("the presenter page a GIF is recorded from loads as a page and as nothing else", () => {
+  const roots = ["/tmp/slidewright-export-a1/job-1/deck"];
+  const present = `file://${path.join(os.tmpdir(), "slidewright-record-Ab12Cd", "present.html")}`;
+  assert.equal(allowedExportUrl(present, roots, { navigation: true }), true);
+  assert.equal(allowedExportUrl(`${present}#2`, roots, { navigation: true }), true);
+  assert.equal(allowedExportUrl(present, roots), false, "not as a resource or a frame");
+  for (const other of [
+    path.join(os.tmpdir(), "slidewright-record-Ab12Cd", "secret.txt"),
+    path.join(os.tmpdir(), "other-folder", "present.html"),
+    path.join(os.tmpdir(), "slidewright-record-Ab12Cd", "sub", "present.html"),
+    "/etc/present.html",
+  ]) {
+    assert.equal(allowedExportUrl(`file://${other}`, roots, { navigation: true }), false, other);
+  }
+});
+
+test("a job's page may load its own deck folder and what it makes itself, and nothing else", () => {
+  const roots = ["/tmp/slidewright-export-a1/job-1/deck"];
+  const deck = "file:///tmp/slidewright-export-a1/job-1/deck";
+  for (const url of [
+    `${deck}/deck.html`,
+    `${deck}/theme/font%20one.woff2`,
+    `${deck}/exports/out.pdf`,
+    "data:text/css;base64,AAAA",
+    "blob:null/5b1f",
+    "about:blank",
+  ]) {
+    assert.equal(allowedExportUrl(url, roots), true, url);
+  }
+  for (const url of [
+    "file:///proc/self/environ",
+    "file:///tmp/slidewright-export-a1/job-2/deck/deck.html",
+    "file:///tmp/slidewright-export-a1/job-1/deck-other/secret.txt",
+    `${deck}/../../job-2/deck/deck.html`,
+    `${deck}/%2e%2e/%2e%2e/job-2/deck/deck.html`,
+    `${deck}/..%2fsecret`,
+    "http://169.254.169.254/latest/meta-data",
+    "http://127.0.0.1:8080/",
+    "https://example.com/x.js",
+    "ws://127.0.0.1:9229/",
+    "ftp://example.com/x",
+    "file://remote-host/etc/passwd",
+  ]) {
+    assert.equal(allowedExportUrl(url, roots), false, url);
+  }
 });
