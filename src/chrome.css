@@ -2074,6 +2074,7 @@ body.hosted .chat:empty::before {
 .hosted-actions,
 .hosted-reply-buttons {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   margin-top: 8px;
 }
@@ -2085,6 +2086,7 @@ body.hosted .chat:empty::before {
   font: inherit;
   font-size: 12px;
   padding: 2px 10px;
+  white-space: nowrap;
   cursor: pointer;
 }
 .hosted-action:hover {
