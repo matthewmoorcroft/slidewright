@@ -307,6 +307,8 @@ test(
     await markOldDocument();
     await press(ben.page, `.ls-slide-tools[data-for="${first}"] [data-ls-op="skip"]`);
     await until(() => versions().length === 4);
+    // Her page has seen Ben's version, so its note can say the deck changed.
+    await until(async () => ((await note()).includes("Done editing") ? "seen" : ""));
     await press(anna.page, editText);
     assert.match(
       await until(async () => ((await note()).includes("not saved") ? await note() : "")),
