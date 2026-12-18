@@ -5,6 +5,13 @@ const sessionData = JSON.parse(sessionDataElement?.textContent || "{}");
 // The product name comes from the server (slides/src/identity.js), so this static file never names it.
 const APP_NAME = String(sessionData.appName || "");
 const key = String(sessionData.key || "");
+// slidewright: set when the hosting app serves this page for a deck in its store. The page then
+// shows one shared comment thread per note (everyone's, from the app), follows the deck's
+// versions by polling, and offers none of the local session's agent, publish or export actions.
+const HOSTED = sessionData.hosted && typeof sessionData.hosted === "object" ? sessionData.hosted : null;
+// The deck version the page shows; a note is stamped with it when queued, so it is anchored to
+// the slide as the person saw it even if a newer version arrives before they send.
+let hostedVersion = HOSTED ? Number(HOSTED.version) || 0 : 0;
 const filePath = String(sessionData.file || "");
 const queueStorageKey = "lavish-axi:queued:" + key;
 const terminalStorageKey = "lavish-axi:terminal:" + key;
@@ -186,6 +193,7 @@ const revisionsCount = /** @type {HTMLSpanElement} */ (document.getElementById("
 const revisionsDrawer = /** @type {HTMLDivElement} */ (document.getElementById("revisionsDrawer"));
 const revisionsSummary = /** @type {HTMLParagraphElement} */ (document.getElementById("revisionsSummary"));
 const revisionsList = /** @type {HTMLDivElement} */ (document.getElementById("revisionsList"));
+const sendActions = /** @type {HTMLDivElement} */ (document.getElementById("sendActions"));
 const sendHint = /** @type {HTMLDivElement} */ (document.getElementById("sendHint"));
 const whiteboardOverlay = /** @type {HTMLDivElement} */ (document.getElementById("whiteboardOverlay"));
 const whiteboardFrame = /** @type {HTMLIFrameElement} */ (document.getElementById("whiteboardFrame"));
@@ -319,7 +327,7 @@ const TERMINAL_PREPARATION_TIMEOUT_MS = 5000;
 // answering), deliver those words without a snapshot instead of waiting forever.
 const SNAPSHOT_REQUEST_TIMEOUT_MS = 5000;
 const SEND_STALLED_COPY = `Still trying to send. Your feedback is saved in this tab. Keep this tab open while ${APP_NAME} catches up, and check that the server is running.`;
-const SEND_FAILED_COPY = `Could not send. Your feedback is still queued in this tab. Check that ${APP_NAME} is running, then click Send to Agent to retry.`;
+const SEND_FAILED_COPY = `Could not send. Your feedback is still queued in this tab. Check that ${APP_NAME} is running, then click ${HOSTED ? "Retry sending" : "Send to Agent"} to retry.`;
 const TERMINAL_SEND_FAILED_COPY = `Could not send. Your terminal feedback is still queued in this tab. Check that ${APP_NAME} is running, then click Send & End to retry the same batch.`;
 const HEALTH_NO_ANSWER_TITLE = `${APP_NAME} did not answer.`;
 const HEALTH_NO_ANSWER_COPY = `${APP_NAME} did not answer the check, so this page cannot tell whether it is running. Try again in a moment.`;
@@ -667,6 +675,8 @@ function updateSendState() {
   chatInput.disabled = ended || terminalReserved;
   chatAttachButton.disabled = ended || terminalReserved;
   endButton.disabled = ended || terminalReserved;
+  // The only thing to send on a hosted page is a note that did not go through the first time.
+  if (HOSTED) sendActions.hidden = queued.length === 0;
   if (warningsQueueButton) updateWarningSelectionState();
 }
 
@@ -864,6 +874,92 @@ function chatBubbleHtml(entry) {
   );
 }
 
+// slidewright: a hosted comment is a thread, not a bubble from "You": who wrote it and when, the
+// slide and element it is about, the replies, and the controls this person's access allows. The
+// server decides `mine` and `canResolve`; this only draws them, and every string is escaped.
+function hostedTimeHtml(iso) {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  const text = date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+  return '<time datetime="' + escapeHtml(date.toISOString()) + '">' + escapeHtml(text) + "</time>";
+}
+
+function hostedThreadHtml(entry) {
+  const thread = entry.hosted;
+  const id = escapeHtml(thread.comment_id);
+  const where = thread.slide_number ? "Slide " + thread.slide_number : "Removed slide";
+  const flag = thread.flagged
+    ? '<div class="hosted-flag">' +
+      (thread.anchor_state === "deleted"
+        ? "This slide has been removed from the deck."
+        : "This slide has changed since the comment was made.") +
+      "</div>"
+    : "";
+  const replies = (thread.replies || [])
+    .map(
+      (reply) =>
+        '<div class="hosted-reply" id="' +
+        escapeHtml(reply.reply_id) +
+        '"><div class="hosted-meta"><strong>' +
+        escapeHtml(reply.author) +
+        "</strong> " +
+        hostedTimeHtml(reply.at) +
+        '</div><div class="bubble-text">' +
+        escapeHtml(reply.text) +
+        "</div></div>",
+    )
+    .join("");
+  const resolution = thread.resolution
+    ? '<div class="hosted-note">Resolved by ' +
+      escapeHtml(thread.resolution.by) +
+      " " +
+      hostedTimeHtml(thread.resolution.at) +
+      (thread.resolution.note ? ": " + escapeHtml(thread.resolution.note) : "") +
+      "</div>"
+    : "";
+  // A claimed comment is still unresolved: an agent is working on it, and a person may resolve it.
+  const claim =
+    thread.status === "claimed" && thread.claim
+      ? '<div class="hosted-note">Taken up by ' +
+        escapeHtml(thread.claim.signed) +
+        " " +
+        hostedTimeHtml(thread.claim.at) +
+        "</div>"
+      : "";
+  const resolved = thread.status === "resolved";
+  const toggle = HOSTED.canResolve
+    ? '<button class="hosted-action" type="button" data-hosted-act="' +
+      (resolved ? "reopen" : "resolve") +
+      '">' +
+      (resolved ? "Reopen" : "Resolve") +
+      "</button>"
+    : "";
+  return (
+    '<div class="hosted-meta"><strong class="hosted-author">' +
+    escapeHtml(thread.author) +
+    "</strong> " +
+    hostedTimeHtml(entry.at) +
+    ' <span class="hosted-where">' +
+    escapeHtml(where) +
+    '</span> <span class="hosted-status ' +
+    escapeHtml(thread.status) +
+    '">' +
+    escapeHtml(thread.status) +
+    "</span></div>" +
+    flag +
+    anchorHtml(entry.anchor) +
+    userBubbleTextHtml(entry, entry.text) +
+    replies +
+    claim +
+    resolution +
+    '<div class="hosted-actions"><button class="hosted-action" type="button" data-hosted-act="reply-open">Reply</button>' +
+    toggle +
+    '</div><form class="hosted-reply-form" data-comment="' +
+    id +
+    '" hidden><textarea rows="2" maxlength="4000" aria-label="Reply" required></textarea><div class="hosted-reply-buttons"><button class="button" type="submit">Send reply</button><button class="hosted-action" type="button" data-hosted-act="reply-cancel">Cancel</button></div></form>'
+  );
+}
+
 function addChat(entry, shouldScroll = true) {
   if (!entry || typeof entry !== "object") return;
   const role = entry.role === "agent" ? "agent" : "user";
@@ -871,6 +967,14 @@ function addChat(entry, shouldScroll = true) {
   if (!text && !(role === "agent" ? entry.html : attachmentCount(entry) || entry.anchor)) return;
 
   const el = document.createElement("div");
+  if (HOSTED && entry.hosted) {
+    el.className = "bubble user hosted-thread" + (entry.hosted.mine ? " mine" : "");
+    el.dataset.comment = entry.hosted.comment_id;
+    el.innerHTML = hostedThreadHtml({ ...entry, text });
+    chatLog.appendChild(el);
+    if (shouldScroll) scrollElementIntoView(el);
+    return el;
+  }
   el.className = "bubble " + role;
   el.innerHTML = chatBubbleHtml({ ...entry, role, text });
   chatLog.appendChild(el);
@@ -995,12 +1099,14 @@ function syncChat(chat, revision) {
   }
   if (nextRevision !== null) chatRevision = nextRevision;
   displayedChat = nextChat.slice();
+  const replyDrafts = HOSTED ? takeHostedReplyDrafts() : null;
   for (const el of [...chatLog.querySelectorAll(".bubble.user,.bubble.agent:not(.agent-working)")]) {
     el.remove();
   }
 
   let lastChatBubble = null;
   for (const item of nextChat) lastChatBubble = addChat(item, false) || lastChatBubble;
+  if (replyDrafts) restoreHostedReplyDrafts(replyDrafts);
   if (workingBubble) chatLog.appendChild(workingBubble);
   // Handed-back drafts were written at the end of the conversation, and a rebuild re-appends the
   // whole transcript - so without this they end up above it, where the scroll below would leave
@@ -1043,6 +1149,7 @@ function setHandoffSuperseded(visible) {
 // after a deliberate stop is being told something false. An unnamed reason (SIGTERM, or any
 // caller that names none) claims neither.
 function chromeOutdatedCopy(reason) {
+  if (reason === "hosted-gone") return "This deck is no longer shared with you, or it has been removed.";
   if (reason === "upgrade") return `${APP_NAME} was updated. This page is running the previous version.`;
   if (reason === "local-build") {
     return `${APP_NAME} was restarted to pick up a local build. This page is running the copy the previous server sent.`;
@@ -1390,11 +1497,36 @@ function beginFeedbackPreparation() {
   return preparation;
 }
 
+// A hosted note is a shared comment from the moment the annotation card's button is pressed. The
+// frame is the deck's own code, which can post the same message the card does, so the chrome
+// takes a save only while the person is mid click or keypress (transient user activation, which a
+// click inside the frame gives this document too, as for relayDeckEdit) and no faster than a
+// person can open, write and press a card. A script can still post inside the few seconds after
+// a real click in the frame; that is the narrowest window the browser gives.
+const HOSTED_SAVE_GAP_MS = 1000;
+let lastHostedSave = 0;
+const HOSTED_NOT_SAVED_COPY = "Your comment was not saved. Click the element again and press Comment once more.";
+const HOSTED_NOT_SAVED_HOLD_MS = 8000;
+
+// The annotation card has closed by the time this runs, so a refused note is gone from the page:
+// the person is told rather than left thinking it was saved.
+function saveHostedNote(rawPrompt) {
+  const now = Date.now();
+  if (!navigator.userActivation?.isActive || now - lastHostedSave < HOSTED_SAVE_GAP_MS || !enqueuePrompt(rawPrompt)) {
+    showSendHint(HOSTED_NOT_SAVED_COPY, HOSTED_NOT_SAVED_HOLD_MS, false);
+    return false;
+  }
+  lastHostedSave = now;
+  sendQueued();
+  return true;
+}
+
 function enqueuePrompt(rawPrompt, /** @type {FeedbackPreparation | null} */ preparation = null) {
   if ((preparation && !feedbackPreparations.has(preparation)) || (terminalSubmission && !preparation)) return false;
   // The sandboxed iframe is untrusted: never accept a caller-supplied settlement identity.
   const prompt = adoptQueuedPrompt(rawPrompt, false);
   if (!prompt) return false;
+  if (HOSTED) prompt.hosted_version = hostedVersion;
 
   const queueKey = promptQueueKey(prompt);
   if (queueKey) {
@@ -1442,6 +1574,11 @@ function requestSnapshot(action, prompts = [], endAfter = false, terminal = null
     pendingAcknowledgements.add(request.acknowledgement);
     armSendAcknowledgementWarning();
     request.timeout = setTimeout(() => completeSnapshotRequest(requestId, ""), SNAPSHOT_REQUEST_TIMEOUT_MS);
+    // A hosted post carries no page snapshot, so the save does not wait for one.
+    if (HOSTED) {
+      completeSnapshotRequest(requestId, "");
+      return;
+    }
   }
   postToFrame({ type: "lavish:requestSnapshot", snapshot_request_id: requestId });
 }
@@ -1848,6 +1985,11 @@ async function submitQueuedOnce(submission, preserveFailureState = false) {
     return;
   }
   const body = { prompts: prompts.map(stripInternalPromptFields), domSnapshot: submission.domSnapshot };
+  // A note made before this page had its version stamped is anchored to the version shown now.
+  if (HOSTED) {
+    body.version = hostedVersion;
+    delete body.domSnapshot;
+  }
   if (shouldEndSession) body.endSession = true;
   let response;
   try {
@@ -1873,6 +2015,16 @@ async function submitQueuedOnce(submission, preserveFailureState = false) {
       operation: submission.terminal || submission,
     });
     throw error;
+  }
+  if (!response.ok && HOSTED && [400, 403, 404].includes(response.status)) {
+    // The app names why it refused (no slide on the note, no access any more); say so, since
+    // retrying the same note cannot succeed.
+    const detail = await response.json().catch(() => ({}));
+    showQueuedSendFailure(
+      "Not sent: " + String(detail.error || "the app refused this comment") + ". Remove the note to continue.",
+      { kind: "submission", operation: submission },
+    );
+    throw new Error("the app refused the queued comments");
   }
   if (!response.ok) {
     if (response.status === 413) {
@@ -2164,6 +2316,8 @@ function initializeLayoutGate() {
 // ---------------------------------------------------------------------------
 
 async function submitLayoutDiagnostics(pass) {
+  // A hosted deck is a published copy with no layout inbox; the page gate is off there too.
+  if (HOSTED) return { warnings: [] };
   const response = await fetch("/api/" + key + "/layout-diagnostics", {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -2182,7 +2336,7 @@ async function submitLayoutDiagnostics(pass) {
 }
 
 async function reportArtifactFailures(failures, loadToken = artifactLoadToken) {
-  if (loadToken !== artifactLoadToken) return;
+  if (loadToken !== artifactLoadToken || HOSTED) return;
   await fetch("/api/" + key + "/artifact-failures", {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -2784,6 +2938,7 @@ async function queueSelectedWarningFixes() {
 }
 
 async function refreshLayoutWarnings() {
+  if (HOSTED) return;
   try {
     const response = await fetch("/api/" + key + "/layout-warnings");
     if (!response.ok) return;
@@ -3954,9 +4109,13 @@ window.addEventListener("message", (event) => {
   }
   // The artifact spoke, so it rendered and ran its SDK - there is nothing fatal to probe for.
   if (msg.type === "lavish:queuePrompt") {
-    enqueuePrompt(msg.prompt);
-    // Queued from inside the artifact, where the closed dock is the only sign it landed.
-    pulseSheetDock();
+    if (HOSTED) {
+      saveHostedNote(msg.prompt);
+    } else {
+      enqueuePrompt(msg.prompt);
+      // Queued from inside the artifact, where the closed dock is the only sign it landed.
+      pulseSheetDock();
+    }
   }
   if (msg.type === "lavish:snapshot") {
     completeSnapshotRequest(msg.snapshot_request_id, msg.snapshot || "");
@@ -3982,7 +4141,9 @@ window.addEventListener("message", (event) => {
   // There is deliberately no attachment-delete message. See removeAttachment's
   // removal note below: the iframe cannot be trusted to decide a delete, and the
   // chrome cannot see every live reference, so reclamation is the sweeper's job.
-  if (msg.type === "lavish:sendQueuedPrompts") sendQueued();
+  // A hosted deck's script can call the SDK's send as easily as the card can, so the card saves a
+  // note itself (saveHostedNote) and this message does nothing there.
+  if (msg.type === "lavish:sendQueuedPrompts" && !HOSTED) sendQueued();
   if (msg.type === "lavish:endSession") endSession();
   if (msg.type === "lavish:revisions") applyRevisionMessage(msg);
   if (msg.type === "lavish:toggleAnnotationMode") toggleAnnotationMode();
@@ -4378,7 +4539,149 @@ initializeLayoutGate();
 // WebSockets leave the browser's HTTP connection pool free for sends and artifact loads.
 const events = new Map();
 let eventReconnectDelayMs = 500;
+// slidewright: a hosted page asks the app for the deck's state on a timer instead of holding a
+// socket open (a hosting proxy may not pass one). Each answer carries the deck's version and
+// the whole comment list, so a new version reloads the frame and a new comment, reply or
+// resolve redraws the panel; an unsent annotation card is replayed after the reload like a
+// local one.
+const HOSTED_POLL_MS = 4000;
+async function pollHosted() {
+  let again = true;
+  try {
+    const response = await fetch(String(HOSTED.stateUrl), { cache: "no-store", credentials: "same-origin" });
+    if (response.status === 404) {
+      again = false;
+      setChromeOutdated(true, "hosted-gone");
+    } else if (response.ok) {
+      const state = await response.json();
+      liveEventFailures = 0;
+      unreachableDismissed = false;
+      if (unreachableBannerOwned) {
+        unreachableBannerOwned = false;
+        setChromeOutdated(false);
+      }
+      const version = Number(state.version);
+      if (Number.isSafeInteger(version) && version !== hostedVersion) {
+        hostedVersion = version;
+        resetFrame();
+      }
+      const revision = parseChatRevision(state.chat_revision);
+      if (revision !== null && revision !== chatRevision) syncChat(state.chat || [], revision);
+    } else {
+      liveEventFailures += 1;
+      noteLiveEventsUnreachable();
+    }
+  } catch {
+    liveEventFailures += 1;
+    noteLiveEventsUnreachable();
+  }
+  if (again) setTimeout(pollHosted, document.hidden ? HOSTED_POLL_MS * 4 : HOSTED_POLL_MS);
+}
+
+// A redraw replaces every reply box, so an open one keeps its words, and the one being typed in
+// keeps its focus and caret; otherwise each poll that brings a new comment would take them away.
+function takeHostedReplyDrafts() {
+  const drafts = new Map();
+  for (const form of chatLog.querySelectorAll(".hosted-reply-form")) {
+    const area = /** @type {HTMLTextAreaElement} */ (form.querySelector("textarea"));
+    if (!(/** @type {HTMLElement} */ (form).hidden))
+      drafts.set(/** @type {HTMLElement} */ (form).dataset.comment, {
+        text: area.value,
+        focused: document.activeElement === area,
+        start: area.selectionStart,
+        end: area.selectionEnd,
+      });
+  }
+  return drafts;
+}
+
+function restoreHostedReplyDrafts(drafts) {
+  for (const [comment, draft] of drafts) {
+    const form = /** @type {HTMLFormElement | null} */ (
+      [...chatLog.querySelectorAll(".hosted-reply-form")].find(
+        (item) => /** @type {HTMLElement} */ (item).dataset.comment === comment,
+      )
+    );
+    if (!form) continue;
+    form.hidden = false;
+    const area = /** @type {HTMLTextAreaElement} */ (form.querySelector("textarea"));
+    area.value = draft.text;
+    if (draft.focused) {
+      area.focus({ preventScroll: true });
+      area.setSelectionRange(draft.start, draft.end);
+    }
+  }
+}
+
+// One comment action: reply, resolve or reopen. The answer is the whole comment list again, so
+// the panel redraws from what the app holds, not from what this tab guessed.
+async function hostedAction(path, body, onAccepted) {
+  const response = await fetch(String(HOSTED.stateUrl).replace(/\/state$/, "") + path, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    showSendHint(String(data.error || "That did not work."), 5000, false);
+    return;
+  }
+  // Before the redraw, which would otherwise restore the sent words as an open draft.
+  if (onAccepted) onAccepted();
+  const revision = parseChatRevision(data.chat_revision);
+  if (revision !== null) syncChat(data.chat || [], revision);
+}
+
+chatLog.addEventListener("click", (event) => {
+  if (!HOSTED) return;
+  const button = /** @type {HTMLElement | null} */ (
+    /** @type {HTMLElement} */ (event.target).closest("[data-hosted-act]")
+  );
+  const bubble = /** @type {HTMLElement | null} */ (button?.closest(".hosted-thread"));
+  if (!button || !bubble) return;
+  const comment = String(bubble.dataset.comment);
+  const act = button.dataset.hostedAct;
+  const form = /** @type {HTMLFormElement | null} */ (bubble.querySelector(".hosted-reply-form"));
+  if (act === "reply-open" && form) {
+    form.hidden = false;
+    form.querySelector("textarea")?.focus();
+  } else if (act === "reply-cancel" && form) {
+    form.hidden = true;
+  } else if (act === "resolve" || act === "reopen") {
+    const control = /** @type {HTMLButtonElement} */ (/** @type {unknown} */ (button));
+    control.disabled = true;
+    hostedAction("/comments/" + encodeURIComponent(comment) + "/" + act, {}).finally(() => {
+      control.disabled = false;
+    });
+  }
+});
+
+chatLog.addEventListener("submit", (event) => {
+  if (!HOSTED) return;
+  event.preventDefault();
+  const form = /** @type {HTMLFormElement} */ (event.target);
+  const area = /** @type {HTMLTextAreaElement} */ (form.querySelector("textarea"));
+  const text = area.value.trim();
+  if (!text) return;
+  const send = /** @type {HTMLButtonElement} */ (form.querySelector('button[type="submit"]'));
+  send.disabled = true;
+  const comment = String(form.dataset.comment);
+  hostedAction("/comments/" + encodeURIComponent(comment) + "/replies", { text }, () => {
+    for (const open of chatLog.querySelectorAll(".hosted-reply-form")) {
+      if (/** @type {HTMLElement} */ (open).dataset.comment !== comment) continue;
+      /** @type {HTMLTextAreaElement} */ (open.querySelector("textarea")).value = "";
+      /** @type {HTMLElement} */ (open).hidden = true;
+    }
+  }).finally(() => {
+    send.disabled = false;
+  });
+});
+
 function connectLiveEvents() {
+  if (HOSTED) {
+    setTimeout(pollHosted, HOSTED_POLL_MS);
+    return;
+  }
   const protocol = location.protocol === "https:" ? "wss:" : "ws:";
   const socket = new WebSocket(protocol + "//" + location.host + "/events/" + encodeURIComponent(key));
   socket.addEventListener("open", () => {

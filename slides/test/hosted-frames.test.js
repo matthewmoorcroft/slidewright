@@ -1,8 +1,8 @@
-// The hosted app's slide frames, files and presentation, and the cross-site refusal on its write
-// routes. Called in process, no port.
-// Intent: the task's words (remove the hosted list page, deck page and comment forms, keeping the
-// sandboxed slide frames, Present, file serving and the tightened Origin and Referer guard on /mcp
-// and publish; a deck the caller cannot see answers No such deck).
+// The hosted app's slide frames, files and presentation, the old deck address leading to the Edit
+// page, and the cross-site refusal on its write routes. Called in process, no port.
+// Intent: the task's words (keep the sandboxed slide frames, Present, file serving and the
+// tightened Origin and Referer guard on /mcp and publish; the old comment forms stay gone). The
+// Edit page, library and who-sees-which-deck facts are owned by hosted-pages.test.js.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -20,7 +20,6 @@ const OWNER = { principal: "owner@example.com" };
 const EDITOR = { principal: "editor@example.com" };
 const VIEWER = { principal: "viewer@example.com" };
 const STRANGER = { principal: "stranger@example.com" };
-const ROLES = { owner: OWNER, editor: EDITOR, viewer: VIEWER, stranger: STRANGER };
 const DECK = "cleaner-air-1234abcd";
 const FIRST_SLIDE = "30d1c167";
 const ORIGIN = "https://review.example.com";
@@ -88,14 +87,11 @@ test("a deck's frames, files and presentation answer a sandbox policy without al
   assert.equal(frame.headers["cache-control"], "no-store");
 });
 
-test("the list, deck page and comment forms are gone: those addresses answer as an unknown route", async () => {
+test("the old list page, deck page and comment forms are gone: the deck address leads to the Edit page and the forms answer as an unknown route", async () => {
   const { handle, store } = await fixture();
-  assert.match(
-    (await get(handle, VIEWER, "/")).headers["content-type"],
-    /application\/json/,
-    "/ is JSON even for a browser",
-  );
-  assert.equal((await get(handle, VIEWER, `/deck/${DECK}`)).status, 404);
+  const deck = await get(handle, VIEWER, `/deck/${DECK}`);
+  assert.equal(deck.status, 303);
+  assert.equal(deck.headers.location, `/deck/${DECK}/edit`);
   for (const route of [`/deck/${DECK}/comments`, `/deck/${DECK}/comments/c1/replies`]) {
     const answer = await handle({
       method: "POST",
@@ -147,7 +143,7 @@ test("the presentation serves the deck through the shared Present layer", async 
   const html = text(answer);
   assert.equal(cheerio.load(html)(".slide").length, 17);
   assert.match(html, /data-deck-present/);
-  assert.doesNotMatch(html, /"leave":/, "there is no page to leave to");
+  assert.ok(html.includes(`/deck/${DECK}`), "Exit leads back to the deck, which opens its Edit page");
   assert.equal((await get(handle, VIEWER, `/deck/${DECK}/present`)).status, 200);
   // Its relative files, such as the theme, are served from beside it.
   const css = await get(handle, VIEWER, `/deck/${DECK}/present/theme/theme.css`);
@@ -194,72 +190,6 @@ test("files come from the current version, with a type, and only inside the deck
   }
 });
 
-test("every route answers each role as the deck's permissions say, and a stranger always reads No such deck", async () => {
-  const { handle } = await fixture();
-  const routes = {
-    deckPage: { method: "GET", url: `/deck/${DECK}` },
-    frame: { method: "GET", url: `/deck/${DECK}/slides/1` },
-    present: { method: "GET", url: `/deck/${DECK}/present/` },
-    presentNoSlash: { method: "GET", url: `/deck/${DECK}/present` },
-    asset: { method: "GET", url: `/deck/${DECK}/files/theme/theme.css` },
-    unknownSubpath: { method: "GET", url: `/deck/${DECK}/nothing` },
-    badMethod: { method: "POST", url: `/deck/${DECK}/slides/1`, fields: {} },
-  };
-  // Expected status per role: the same for owner, editor and viewer, since every route here
-  // needs only CAN_VIEW; a stranger gets 404 from each. The bare deck address serves nothing.
-  const expected = {
-    deckPage: [404, 404, 404, 404],
-    frame: [200, 200, 200, 404],
-    present: [200, 200, 200, 404],
-    presentNoSlash: [200, 200, 200, 404],
-    asset: [200, 200, 200, 404],
-    unknownSubpath: [404, 404, 404, 404],
-    badMethod: [404, 404, 404, 404],
-  };
-  const missing = {};
-  for (const [name, route] of Object.entries(routes)) {
-    const seen = [];
-    for (const [role, caller] of Object.entries(ROLES)) {
-      const answer =
-        route.method === "GET"
-          ? await get(handle, caller, route.url)
-          : await postJson(handle, caller, route.url, route.fields);
-      seen.push(answer.status);
-      if (role === "stranger") missing[name] = text(answer);
-    }
-    assert.deepEqual(seen, expected[name], name);
-  }
-  // The stranger's answer is the one for a deck that does not exist, byte for byte, so a deck
-  // name cannot be told from a made-up one.
-  for (const [name, route] of Object.entries(routes)) {
-    const none = route.url.replace(DECK, "no-such-deck");
-    const answer =
-      route.method === "GET" ? await get(handle, STRANGER, none) : await postJson(handle, STRANGER, none, route.fields);
-    assert.equal(text(answer), missing[name], `${name}: unknown and hidden decks read alike`);
-    assert.match(missing[name], /No such deck/, name);
-  }
-});
-
-test("a caller with no identity is refused every deck route before anything is read", async () => {
-  const { handle } = await fixture();
-  for (const [method, url] of [
-    ["GET", "/"],
-    ["GET", `/deck/${DECK}`],
-    ["GET", `/deck/${DECK}/slides/1`],
-    ["GET", `/deck/${DECK}/files/theme/theme.css`],
-    ["GET", `/deck/${DECK}/present/`],
-    ["POST", "/mcp"],
-  ]) {
-    const answer = await handle({
-      method,
-      url,
-      headers: { accept: "text/html", origin: ORIGIN, "content-type": "application/json" },
-    });
-    assert.equal(answer.status, 401, `${method} ${url}`);
-    assert.doesNotMatch(text(answer), /Cleaner air/);
-  }
-});
-
 test("an unexpected failure on a page shows no details", async () => {
   const broken = createHostedServer({
     store: /** @type {any} */ ({
@@ -282,36 +212,6 @@ test("an address that does not decode is no such deck, not an error", async () =
   assert.equal(answer.status, 404);
   assert.match(text(answer), /No such deck/);
   assert.equal((await get(handle, VIEWER, "/deck/%E0%A4%A/slides/1")).status, 404);
-});
-
-test("access that comes from a group or from opening the deck to the app reaches the frames, and ends when it is taken away", async () => {
-  const members = new Set(["viewer@example.com"]);
-  const { handle, store } = await fixture({
-    groupsFor: (caller) => (members.has(caller.principal) ? ["reviewers"] : []),
-  });
-  const GROUP_DECK = "group-deck";
-  await store.publish({
-    caller: OWNER,
-    id: GROUP_DECK,
-    files: deckFiles(),
-    grants: /** @type {any} */ ([{ principal: "reviewers", kind: "group", level: "CAN_VIEW" }]),
-  });
-  assert.equal((await get(handle, VIEWER, `/deck/${GROUP_DECK}/slides/1`)).status, 200);
-  assert.equal((await mcpComment(handle, VIEWER)).status, 200, "a group member reaches the MCP door too");
-  assert.equal((await get(handle, STRANGER, `/deck/${GROUP_DECK}/slides/1`)).status, 404);
-
-  await store.changeAccess({ caller: OWNER, deck: GROUP_DECK, open: "CAN_VIEW" });
-  assert.equal((await get(handle, STRANGER, `/deck/${GROUP_DECK}/slides/1`)).status, 200);
-  await store.changeAccess({ caller: OWNER, deck: GROUP_DECK, open: null });
-  assert.equal((await get(handle, STRANGER, `/deck/${GROUP_DECK}/slides/1`)).status, 404);
-
-  members.delete("viewer@example.com");
-  assert.equal(
-    (await get(handle, VIEWER, `/deck/${GROUP_DECK}/slides/1`)).status,
-    404,
-    "leaving the group ends access on the next request",
-  );
-  assert.equal((await get(handle, VIEWER, `/deck/${GROUP_DECK}/files/theme/theme.css`)).status, 404);
 });
 
 test("a write from another site is refused on /mcp and publish, whichever header says so, and stores nothing", async () => {

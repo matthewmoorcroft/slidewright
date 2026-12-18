@@ -28,6 +28,8 @@ import {
   COMMENT_LIMITS,
   COMMENT_STATUSES,
   cleanAgentLabel,
+  cleanClientId,
+  cleanElement,
   cleanText,
   describeThread,
   eventPath,
@@ -419,6 +421,45 @@ export function createDeckStore(files, { now = () => new Date(), maxEvents = COM
     if (entry) Object.assign(entry, { meta: next, tag, html, slides, list });
     else decks.set(meta.id, { meta: next, tag, html, slides, list, events: [], lastSeq: 0, threads: null });
     return { meta: next, record, slides, version };
+  }
+
+  /**
+   * Check one comment against the deck: the thread this person already made for the same note
+   * identity (`sent`), or the fields to write. Writes nothing.
+   * @param {any} entry
+   * @param {{ principal: string }} caller
+   * @param {{ slide: string, text: string, version?: number | string, element?: object, client_id?: string }} note
+   */
+  function prepareComment(entry, caller, { slide, text, version, element, client_id: clientId }) {
+    const identity = cleanClientId(clientId);
+    if (identity) {
+      const sent = [...threadsOf(entry).values()].find(
+        (thread) => thread.client_id === identity && writtenBy(thread, caller.principal),
+      );
+      if (sent) return { sent };
+    }
+    const clean = cleanText(text);
+    const latest = entry.meta.versions.at(-1).version;
+    const anchored = version === undefined || version === null ? latest : Number(version);
+    if (!Number.isInteger(anchored) || anchored < 1 || anchored > latest) {
+      throw new AxiError(`No version ${version}; this deck is at version ${latest}`, "VALIDATION_ERROR");
+    }
+    const target = slideInVersion(entry, anchored, slide);
+    const place = cleanElement(element);
+    return {
+      fields: {
+        ...target,
+        version: anchored,
+        text: clean,
+        ...(place ? { element: place } : {}),
+        ...(identity ? { client_id: identity } : {}),
+      },
+    };
+  }
+
+  async function postComment(entry, caller, fields) {
+    const event = await append(entry, "comment", caller, fields);
+    return describe(entry, threadsOf(entry).get(`c${event.seq}`));
   }
 
   /**
@@ -817,20 +858,42 @@ export function createDeckStore(files, { now = () => new Date(), maxEvents = COM
     /**
      * Comment on a slide, as the slide was in a published version (the newest unless `version`
      * names the one the commenter read). Needs CAN_VIEW.
-     * @param {{ caller: { principal: string } | null, deck: string, slide: string, text: string, version?: number | string }} request
+     * `element` names what on the slide the comment is about (see `cleanElement`). `client_id` is
+     * the Edit page's identity for the note: sending the same one again returns the comment it
+     * already made, so a note whose answer was lost is never posted twice.
+     * @param {{ caller: { principal: string } | null, deck: string, slide: string, text: string, version?: number | string, element?: object, client_id?: string }} request
      */
-    addComment({ caller, deck, slide, text, version }) {
+    addComment({ caller, deck, ...note }) {
       return serial(async () => {
         const entry = commentable(caller, deck, "comment");
-        const clean = cleanText(text);
-        const latest = entry.meta.versions.at(-1).version;
-        const anchored = version === undefined || version === null ? latest : Number(version);
-        if (!Number.isInteger(anchored) || anchored < 1 || anchored > latest) {
-          throw new AxiError(`No version ${version}; this deck is at version ${latest}`, "VALIDATION_ERROR");
+        const prepared = prepareComment(entry, caller, note);
+        return prepared.sent ? describe(entry, prepared.sent) : postComment(entry, caller, prepared.fields);
+      });
+    },
+
+    /**
+     * Several comments at once, as the Edit page sends the notes it queued. Every note is checked
+     * (text, version, slide) before the first is written, so a note that cannot be taken leaves
+     * nothing of its batch behind. Needs CAN_VIEW. Returns the comments in order.
+     * @param {{ caller: { principal: string } | null, deck: string, notes: Array<{ slide: string, text: string, version?: number | string, element?: object, client_id?: string }> }} request
+     */
+    addComments({ caller, deck, notes }) {
+      return serial(async () => {
+        const entry = commentable(caller, deck, "comment");
+        const prepared = notes.map((note) => prepareComment(entry, caller, note));
+        const made = [];
+        /** @type {Map<string, object>} */
+        const byIdentity = new Map();
+        for (const item of prepared) {
+          const identity = item.fields?.client_id;
+          const again = identity ? byIdentity.get(identity) : undefined;
+          const comment = item.sent
+            ? describe(entry, item.sent)
+            : (again ?? (await postComment(entry, caller, item.fields)));
+          if (identity) byIdentity.set(identity, comment);
+          made.push(comment);
         }
-        const target = slideInVersion(entry, anchored, slide);
-        const event = await append(entry, "comment", caller, { ...target, version: anchored, text: clean });
-        return describe(entry, threadsOf(entry).get(`c${event.seq}`));
+        return made;
       });
     },
 
@@ -966,11 +1029,11 @@ export function createDeckStore(files, { now = () => new Date(), maxEvents = COM
 
     /**
      * A deck's comments, oldest first, filtered by status (`open` by default), slide (an id or a
-     * number) and author. Needs CAN_VIEW.
+     * number) and author. Past `limit` it keeps the oldest, or the newest with `newest`. Needs CAN_VIEW.
      * @param {{ principal: string } | null} caller
-     * @param {{ deck: string, status?: string, slide?: string, author?: string, limit?: number }} query
+     * @param {{ deck: string, status?: string, slide?: string, author?: string, limit?: number, newest?: boolean }} query
      */
-    listComments(caller, { deck, status = "open", slide, author, limit }) {
+    listComments(caller, { deck, status = "open", slide, author, limit, newest = false }) {
       const entry = commentable(caller, deck, "read");
       if (!COMMENT_STATUSES.includes(status)) {
         throw new AxiError(`status must be ${COMMENT_STATUSES.join(", ")}`, "VALIDATION_ERROR");
@@ -999,8 +1062,16 @@ export function createDeckStore(files, { now = () => new Date(), maxEvents = COM
         status,
         matching: matching.length,
         truncated: matching.length > max,
-        comments: matching.slice(0, max).map((thread) => describe(entry, thread)),
+        comments: (newest ? matching.slice(-max) : matching.slice(0, max)).map((thread) => describe(entry, thread)),
       };
+    },
+
+    /**
+     * How many comment records a deck holds: it rises with every comment, reply, resolve,
+     * reopen, claim and release, so a page can tell that something changed. Needs CAN_VIEW.
+     */
+    commentRevision(caller, deck) {
+      return commentable(caller, deck, "read").lastSeq;
     },
 
     /**

@@ -6,6 +6,7 @@ What changed in each slidewright release, newest first. This file is slidewright
 
 ## Unreleased
 
+- Hosted review: the hosting app opens a deck on the same Edit page you use locally, to view, comment and present; pressing Comment on an element saves a shared comment at once, the Conversation panel shows everyone's comments with replies, resolve and whose agent has taken one up, and the local library lists the hosted decks you can see.
 - Hosted decks: `deck hosted adopt` lets the hosting app hold a deck's source, so several people's agents can edit different slides through its MCP tools with a version history; `deck hosted pull` keeps your folder as a working copy, and agents can claim a comment to show they are working on it.
 - Hosted review: `deck hosted mcp` prints the setup to connect Claude Code or another agent client to the hosting app, with the sign-in token fetched fresh on every connection by `deck hosted token --header` instead of stored in a config file.
 - Releases: slidewright now has versioned releases with notes in this file, cut with `pnpm run release`, and a prerelease path for testing a build before it ships.

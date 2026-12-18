@@ -16,6 +16,8 @@ import { shouldOpenLibraryAsHome, VERSION } from "../../src/cli.js";
 import { createChromeHtml, serve } from "../../src/server.js";
 import { appBarStartHtml, DECK_PAGES } from "../src/app-nav.js";
 import { defaultPackName } from "../src/design-packs.js";
+import { createDeckStore, memoryFiles } from "../src/hosted/deck-store.js";
+import { createHostedServer } from "../src/hosted/server.js";
 import {
   addDeck,
   addRoot,
@@ -173,10 +175,10 @@ async function startServer(t, extra = {}) {
     host: "127.0.0.1",
     stateFile: path.join(ctx.stateDir, "state.json"),
     version: VERSION,
-    env: { ...process.env, ...ctx.env },
     detectTailscale: null,
     openPath: async (target) => void opened.push(target),
     ...extra,
+    env: { ...process.env, ...ctx.env, ...extra.env },
   });
   t.after(() => server.close());
   const base = `http://127.0.0.1:${server.port}`;
@@ -372,4 +374,119 @@ test("install-cli writes a PATH shim for this checkout and never replaces a fore
   writeFileSync(path.join(binDir, "slidewright"), "#!/bin/sh\necho someone else\n");
   assert.throws(() => installShim({ binDir, entry }), /not written by this script/);
   assert.throws(() => installShim({ binDir, entry, uninstall: true }), /not written by this script/);
+});
+
+// The hosted decks the person can see are listed beside the decks on disk. Intent: the task's
+// words ("the library lists hosted decks beside local ones"), read the way `deck hosted decks` reads them.
+async function hostedApp(t, decks) {
+  const store = createDeckStore(memoryFiles(), { now: () => new Date("2026-12-14T09:00:00Z") });
+  const sample = readFileSync(fileURLToPath(new URL("../../examples/cleaner-air/deck.html", import.meta.url)), "utf8");
+  for (const [id, title] of decks) {
+    await store.publish({
+      caller: { principal: "owner@example.com" },
+      id,
+      title,
+      files: [{ path: "deck.html", bytes: Buffer.from(sample) }],
+      grants: [{ principal: "me@example.com", level: "CAN_EDIT" }],
+    });
+  }
+  const app = createHostedServer({
+    store,
+    // The token command prints "tok-me"; the hosting app maps that bearer to a person.
+    identify: (headers) => (headers.authorization === "Bearer tok-me" ? { principal: "me@example.com" } : null),
+    serverInfo: { name: "test", version: "0" },
+  });
+  const listener = await app.listen({ port: 0 });
+  t.after(() => listener.close());
+  return `http://127.0.0.1:${listener.address().port}`;
+}
+
+/** A token command that runs the same under sh and cmd. */
+const printToken = (token) => `node -e "process.stdout.write('${token}')"`;
+
+/** The library as the page reads it, once the server has an answer from the hosting app. */
+async function libraryWithHosted(base) {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    const library = await fetch(`${base}/api/library`).then((response) => response.json());
+    if (!library.hosted?.loading) return library;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  throw new Error("the hosting app was never answered for");
+}
+
+test("the library lists hosted decks beside local ones, each opening on the hosting app", async (t) => {
+  const url = await hostedApp(t, [["quarterly-12345678", "Quarterly review"]]);
+  const { base, root } = await startServer(t, {
+    env: {
+      SLIDEWRIGHT_HOSTED_URL: url,
+      SLIDEWRIGHT_HOSTED_TOKEN_COMMAND: printToken("tok-me"),
+    },
+  });
+  runNew([path.join(root, "alpha"), "--title", "Alpha"]);
+  const library = await libraryWithHosted(base);
+  assert.equal(library.decks.length, 1, "the local deck is still listed");
+  assert.equal(library.hosted.configured, true);
+  assert.equal(library.hosted.url, url);
+  assert.equal(library.hosted.error, null);
+  assert.deepEqual(
+    library.hosted.decks.map(({ id, title, access, owner, slides }) => ({ id, title, access, owner, slides })),
+    [
+      {
+        id: "quarterly-12345678",
+        title: "Quarterly review",
+        access: "CAN_EDIT",
+        owner: "owner@example.com",
+        slides: 17,
+      },
+    ],
+  );
+  const page = await fetch(`${base}/`).then((response) => response.text());
+  assert.match(page, /id="hostedSection"/);
+});
+
+test("a library with no hosting app set up, or one that cannot be reached, lists its local decks all the same", async (t) => {
+  const none = await startServer(t);
+  const unconfigured = await fetch(`${none.base}/api/library`).then((response) => response.json());
+  assert.deepEqual(unconfigured.hosted, { configured: false });
+
+  const url = await hostedApp(t, []);
+  const failing = await startServer(t, {
+    env: {
+      SLIDEWRIGHT_HOSTED_URL: url,
+      SLIDEWRIGHT_HOSTED_TOKEN_COMMAND: `node -e "process.stderr.write('super-secret');process.exit(3)"`,
+    },
+  });
+  const refused = await libraryWithHosted(failing.base);
+  assert.equal(refused.hosted.configured, true);
+  assert.deepEqual(refused.hosted.decks, []);
+  assert.equal(refused.hosted.error, "The hosting app could not be reached");
+  assert.doesNotMatch(
+    JSON.stringify(refused.hosted),
+    /super-secret/,
+    "a token command's output never reaches the page",
+  );
+
+  const wrong = await startServer(t, {
+    env: { SLIDEWRIGHT_HOSTED_URL: url, SLIDEWRIGHT_HOSTED_TOKEN_COMMAND: printToken("tok-other") },
+  });
+  const unsigned = await libraryWithHosted(wrong.base);
+  assert.match(unsigned.hosted.error, /answered 401/);
+});
+
+test("the local decks never wait for a slow hosting app: the first answer says the hosted decks are loading", async (t) => {
+  const url = await hostedApp(t, [["quarterly-12345678", "Quarterly review"]]);
+  const { base, root } = await startServer(t, {
+    env: {
+      SLIDEWRIGHT_HOSTED_URL: url,
+      SLIDEWRIGHT_HOSTED_TOKEN_COMMAND: `node -e "setTimeout(() => process.stdout.write('tok-me'), 2000)"`,
+    },
+  });
+  runNew([path.join(root, "alpha"), "--title", "Alpha"]);
+  const started = Date.now();
+  const first = await fetch(`${base}/api/library`).then((response) => response.json());
+  assert.ok(Date.now() - started < 1500, "the library answered before the token command finished");
+  assert.equal(first.decks.length, 1);
+  assert.equal(first.hosted.loading, true);
+  assert.deepEqual(first.hosted.decks, []);
+  assert.equal((await libraryWithHosted(base)).hosted.decks.length, 1, "the hosted decks follow");
 });

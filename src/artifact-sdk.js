@@ -449,7 +449,7 @@ export function deriveAttachmentNoticeState(state = {}) {
  * @param {number} [artifactRevision]
  * @param {string} [artifactLoadToken]
  * @param {string} [sessionKey]
- * @param {{ maxAttachmentCount?: number, maxAttachmentBytes?: number, acceptedImageMime?: string[] }} [options]
+ * @param {{ maxAttachmentCount?: number, maxAttachmentBytes?: number, acceptedImageMime?: string[], noAttachments?: boolean, saveOnPress?: boolean }} [options]
  */
 export function createArtifactSdk(
   deriveQueueKey,
@@ -489,6 +489,11 @@ export function createArtifactSdk(
   const ATTACHMENT_MAX_BYTES =
     Number.isFinite(options.maxAttachmentBytes) && options.maxAttachmentBytes > 0 ? options.maxAttachmentBytes : 0;
   const ATTACHMENT_IMAGE_TYPES = acceptedImageTypes(options.acceptedImageMime);
+  // A hosted deck's comments are text only: the card offers no image control and ignores a paste or drop.
+  const ATTACHMENTS_OFF = options.noAttachments === true;
+  // A hosted deck's annotation is a comment as soon as its button is pressed: the card says so and
+  // offers no separate send.
+  const SAVE_ON_PRESS = options.saveOnPress === true;
   const ATTACHMENT_ACCEPTED_MIME = ATTACHMENT_IMAGE_TYPES.accepted;
   // Minted once per document load and stamped on every upload, so a result the
   // chrome posts back can be tied to the exact document that asked for it. Chip
@@ -2315,7 +2320,7 @@ export function createArtifactSdk(
           : c.tag === "mermaid-node"
             ? "Annotate node" + (nodeLabel ? ": " + escapeAnnotationText(nodeLabel) : "")
             : "Annotate &lt;" + c.tag + "&gt;";
-    const placeholder =
+    let placeholder =
       c.tag === "text"
         ? "Tell the agent what to change about this text..."
         : isCellItself
@@ -2323,6 +2328,7 @@ export function createArtifactSdk(
           : c.tag === "mermaid-node"
             ? "Tell the agent what to change about this diagram node..."
             : "Tell the agent what to change about this element...";
+    if (SAVE_ON_PRESS) placeholder = "Write a comment on this element...";
     const sendNowHint = /Mac|iP(hone|ad|od)/.test(navigator.platform) ? "⌘" : "Ctrl";
     card.innerHTML =
       '<div class="lavish-heading">' +
@@ -2330,16 +2336,22 @@ export function createArtifactSdk(
       '</div><textarea placeholder="' +
       placeholder +
       '"></textarea><div class="lavish-attachments" data-attachments hidden></div>' +
-      '<div class="lavish-attach-row"><button class="lavish-attach" type="button">' +
+      '<div class="lavish-attach-row"' +
+      (ATTACHMENTS_OFF ? " hidden" : "") +
+      '><button class="lavish-attach" type="button">' +
       '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>' +
       "<span>Attach image</span></button>" +
       '<input class="lavish-attach-input" type="file" accept="' +
       ATTACHMENT_IMAGE_TYPES.accept +
       '" multiple hidden></div>' +
-      '<div class="lavish-hint">Enter to queue &middot; ' +
-      sendNowHint +
-      "+Enter to send &middot; paste or drop an image" +
+      '<div class="lavish-hint">' +
+      (SAVE_ON_PRESS ? "Enter to comment" : "Enter to queue &middot; " + sendNowHint + "+Enter to send") +
+      (ATTACHMENTS_OFF ? "" : " &middot; paste or drop an image") +
       '</div><div class="lavish-row"><button class="lavish-cancel" type="button">Cancel</button><button class="lavish-send" type="button">Queue</button></div>';
+    if (SAVE_ON_PRESS) {
+      const press = card.querySelector(".lavish-send");
+      if (press) press.textContent = "Comment";
+    }
     root.appendChild(card);
 
     // Clamp the card fully inside the viewport. Called again whenever its height
@@ -2388,6 +2400,7 @@ export function createArtifactSdk(
       attachInput.value = "";
     });
     textarea.addEventListener("paste", (event) => {
+      if (ATTACHMENTS_OFF) return;
       const { images, keepTextPaste } = planClipboardPaste(event.clipboardData, ATTACHMENT_ACCEPTED_MIME);
       if (images.length && attachments.addFiles(images) && !keepTextPaste) event.preventDefault();
     });
@@ -2408,6 +2421,7 @@ export function createArtifactSdk(
       // one UNSUPPORTED_TYPE chip per file that cannot be attached.
       event.preventDefault();
       card.classList.remove("is-dropping");
+      if (ATTACHMENTS_OFF) return;
       const { images, unsupported } = partitionDroppedFiles(event.dataTransfer, ATTACHMENT_ACCEPTED_MIME);
       if (images.length) attachments.addFiles(images);
       if (unsupported.length) attachments.rejectUnsupportedBatch(unsupported);
@@ -2453,7 +2467,8 @@ export function createArtifactSdk(
     textarea.addEventListener("keydown", (event) => {
       if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
         event.preventDefault();
-        const sendNow = (event.ctrlKey || event.metaKey) && (!!textarea.value.trim() || attachments.hasReady());
+        const sendNow =
+          !SAVE_ON_PRESS && (event.ctrlKey || event.metaKey) && (!!textarea.value.trim() || attachments.hasReady());
         const queued = tryQueue();
         // postMessage delivery is ordered, so the queued prompt lands before the send.
         if (queued && sendNow) sendQueuedPrompts();

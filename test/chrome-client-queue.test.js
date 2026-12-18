@@ -18,7 +18,7 @@ const servedChromeIds = new Set(
   ),
 );
 
-/** @typedef {{ key: string, file: string, layoutGateEnabled?: boolean, layoutGateMaxHoldMs?: number, modeToggleHotkeyKey?: string, initialChat?: any[], initialChatAckIds?: string[], initialChatRevision?: number, initialLayoutWarnings?: any[], chromeLoadToken?: string, initialArtifactRevision?: number, initialArtifactLoadToken?: string, initialArtifactLoadSequence?: number, attachmentMaxBytes?: number, attachmentMaxCount?: number, attachmentAcceptedMime?: string[], initialEnded?: boolean, initialEndedBy?: string | null, revisionPalette?: { hex: string, borderStyle: string, pattern: string }[] }} HarnessSessionData */
+/** @typedef {{ key: string, file: string, layoutGateEnabled?: boolean, layoutGateMaxHoldMs?: number, modeToggleHotkeyKey?: string, initialChat?: any[], initialChatAckIds?: string[], initialChatRevision?: number, initialLayoutWarnings?: any[], chromeLoadToken?: string, initialArtifactRevision?: number, initialArtifactLoadToken?: string, initialArtifactLoadSequence?: number, attachmentMaxBytes?: number, attachmentMaxCount?: number, attachmentAcceptedMime?: string[], initialEnded?: boolean, initialEndedBy?: string | null, revisionPalette?: { hex: string, borderStyle: string, pattern: string }[] , hosted?: { you: string, access: string, version: number, canResolve: boolean, stateUrl: string }}} HarnessSessionData */
 /** @type {HarnessSessionData} */
 const defaultSessionData = {
   key: "abc",
@@ -8456,4 +8456,106 @@ test("slidewright: the reload that follows an Edit-page change keeps the artifac
   chrome.eventSource().listeners.get("reload")();
   await flushPromises();
   assert.equal(chrome.element("layoutGateOverlay").hidden, false, "a refused change makes no reload quiet");
+});
+
+test("a hosted note is saved as a comment when its card is pressed, and a deck script cannot post one", async () => {
+  // Intent: the captain's words on the hosted Edit page: "comments should be added not by sending
+  // them, just by the fact that you create an annotation on a specific section".
+  const posted = [];
+  const userActive = { value: false };
+  const hosted = {
+    you: "viewer@example.com",
+    access: "CAN_VIEW",
+    version: 3,
+    canResolve: false,
+    stateUrl: "/api/abc/state",
+  };
+  const chrome = await createChromeHarness({
+    userActive,
+    sessionData: { ...defaultSessionData, hosted },
+    fetchImpl: async (url, init = {}) => {
+      if (String(url).endsWith("/prompts")) {
+        posted.push(JSON.parse(init.body));
+        return { ok: true, json: async () => ({ status: "queued", chat: [], ack_ids: [] }) };
+      }
+      return { ok: true, status: 200, json: async () => ({}) };
+    },
+  });
+  const note = (text, id) => ({
+    prompt: text,
+    selector: "div#slide-1 > h1",
+    tag: "h1",
+    text: "Title",
+    target: { slide_id: "30d1c167" },
+    prompt_id: id,
+  });
+  const post = async (message, { answerSnapshot = false } = {}) => {
+    chrome.sendFrameMessage(message);
+    if (answerSnapshot) chrome.sendSnapshot("uid=1 body");
+    await flushPromises();
+  };
+
+  // A deck's own script posts what the card posts, with no click behind it.
+  await post({ type: "lavish:queuePrompt", prompt: note("Put words in the viewer's mouth", "script-1") });
+  await post({ type: "lavish:sendQueuedPrompts" });
+  assert.deepEqual(chrome.queued(), [], "a note with no click is not even queued");
+  assert.equal(posted.length, 0, "and nothing is posted");
+  // The card has closed by now, so the page itself must say the note was not saved.
+  assert.equal(chrome.element("sendHint").hidden, false, "the page says the comment was not saved");
+  assert.match(chrome.element("sendHint").textContent, /not saved/);
+
+  // The person presses the card's button: the note is a comment at once, with no Send step, and
+  // it carries the version the person was looking at.
+  userActive.value = true;
+  await post({ type: "lavish:queuePrompt", prompt: note("Shorten the title", "card-1") });
+  assert.equal(posted.length, 1, "saved without waiting for a page snapshot from the frame");
+  // A hosted post carries no snapshot, so the save must not wait on the frame for one.
+  assert.equal(
+    chrome.postedToFrame.some((message) => message.type === "lavish:requestSnapshot"),
+    false,
+    "a hosted save asks the frame for no snapshot",
+  );
+  assert.deepEqual(
+    posted[0].prompts.map((prompt) => [prompt.prompt, prompt.hosted_version]),
+    [["Shorten the title", 3]],
+  );
+
+  // A second post straight after is faster than anyone can open, write and press a card.
+  chrome.element("sendHint").textContent = "";
+  await post({ type: "lavish:queuePrompt", prompt: note("Second, too fast", "card-2") });
+  assert.equal(posted.length, 1, "a burst of saves in one moment is refused");
+  assert.match(chrome.element("sendHint").textContent, /not saved/, "and the person is told");
+  assert.equal(
+    chrome.queued().some((prompt) => prompt.prompt === "Second, too fast"),
+    false,
+    "the refused note is not kept either",
+  );
+});
+
+test("a deck script cannot start the send of a hosted note that is waiting for a retry", async () => {
+  // The Retry sending button is the person's; the frame's own send message does nothing there.
+  const posted = [];
+  const hosted = {
+    you: "viewer@example.com",
+    access: "CAN_VIEW",
+    version: 1,
+    canResolve: false,
+    stateUrl: "/api/abc/state",
+  };
+  const chrome = await createChromeHarness({
+    sessionData: { ...defaultSessionData, hosted },
+    storedQueue: [{ prompt: "Waiting", selector: "h1", tag: "h1", text: "Title", prompt_id: "waiting-1" }],
+    fetchImpl: async (url, init = {}) => {
+      if (String(url).endsWith("/prompts")) posted.push(JSON.parse(init.body));
+      return { ok: true, json: async () => ({ status: "queued", chat: [], ack_ids: [] }) };
+    },
+  });
+  assert.equal(chrome.queued().length, 1);
+  chrome.sendFrameMessage({ type: "lavish:sendQueuedPrompts" });
+  await flushPromises();
+  assert.equal(
+    chrome.postedToFrame.some((message) => message.type === "lavish:requestSnapshot"),
+    false,
+  );
+  assert.equal(posted.length, 0, "the frame's send does nothing on a hosted page");
 });
