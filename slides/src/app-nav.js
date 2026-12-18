@@ -105,16 +105,20 @@ export function deckNavContext(file) {
  *   active: "library" | "designs" | "edit" | "present" | "history",
  *   deck?: { id: string, title: string, design?: { id: string, title: string, href: string } | null } | null,
  *   localOnly?: string[],
+ *   editOnly?: string[],
  *   presentWindow?: boolean,
  * }} options `localOnly` names pages the hosting app does not have; they render disabled, whatever
- *   DECK_PAGES says. `presentWindow: false` leaves out the inline script that opens
+ *   DECK_PAGES says. `editOnly` names pages the hosting app has but this person may not open,
+ *   disabled with that reason instead. `presentWindow: false` leaves out the inline script that opens
  *   Present on another screen, for a page whose policy allows no inline script.
  */
-export function appBarStartHtml({ active, deck = null, localOnly = [], presentWindow = true }) {
+export function appBarStartHtml({ active, deck = null, localOnly = [], editOnly = [], presentWindow = true }) {
   const items = NAV_ITEMS.map(({ page, label, hint }) => {
     const current = page === active;
     const hereOnly = localOnly.includes(page);
-    const href = hereOnly ? "" : (APP_PAGES[page] ?? (deck && DECK_PAGES[page] ? deckPageUrl(deck.id, page) : ""));
+    const needsEdit = editOnly.includes(page);
+    const href =
+      hereOnly || needsEdit ? "" : (APP_PAGES[page] ?? (deck && DECK_PAGES[page] ? deckPageUrl(deck.id, page) : ""));
     const content = `${NAV_ICONS[page]}<span class="app-nav-label">${label}</span>`;
     const attrs = `class="app-nav-item${current ? " is-current" : ""}" data-app-nav="${page}"`;
     if (current)
@@ -122,11 +126,13 @@ export function appBarStartHtml({ active, deck = null, localOnly = [], presentWi
     if (!href) {
       const why = hereOnly
         ? `${label} is in your local ${APP_NAME}, not in the hosting app`
-        : page === "library"
-          ? hint
-          : deck
-            ? `${label} is coming soon`
-            : "Open a deck from the library first";
+        : needsEdit
+          ? `${label} needs edit access to this deck`
+          : page === "library"
+            ? hint
+            : deck
+              ? `${label} is coming soon`
+              : "Open a deck from the library first";
       return `<span ${attrs} aria-disabled="true" title="${escapeHtml(why)}">${content}</span>`;
     }
     return `<a ${attrs} href="${href}" title="${escapeHtml(hint)}">${content}</a>`;

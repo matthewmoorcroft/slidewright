@@ -724,24 +724,82 @@ export function createDeckStore(files, { now = () => new Date(), maxEvents = COM
 
     /**
      * The versions of a deck, newest first: who made each, when, what it did and which slides it
-     * touched. Needs CAN_EDIT.
+     * touched. Needs CAN_EDIT. `limit` is at most 500 newest; `all` lists every version, for the
+     * History page, which thins the list itself.
      * @param {{ principal: string, groups?: string[] } | null} caller
      * @param {string} id
-     * @param {{ limit?: number }} [options]
+     * @param {{ limit?: number, all?: boolean }} [options]
      */
-    listVersions(caller, id, { limit = 50 } = {}) {
+    listVersions(caller, id, { limit = 50, all = false } = {}) {
       const entry = editable(caller, id);
-      const max = Number.isInteger(limit) && limit > 0 ? Math.min(limit, 500) : 50;
-      const all = entry.meta.versions;
+      const max = all ? Infinity : Number.isInteger(limit) && limit > 0 ? Math.min(limit, 500) : 50;
+      const stored = entry.meta.versions;
       return {
         deck: entry.meta.id,
-        version: all.at(-1).version,
-        total: all.length,
-        versions: all
+        version: stored.at(-1).version,
+        total: stored.length,
+        versions: stored
           .slice(-max)
           .reverse()
           .map((record) => describeVersion(record)),
       };
+    },
+
+    /**
+     * The slide records (id, title, hash, in order) of the named versions, read from the deck's
+     * record without opening any file, for a caller who may change the deck. A version the deck
+     * does not have is left out.
+     * @param {{ principal: string, groups?: string[] } | null} caller
+     * @param {string} id
+     * @param {number[]} versions
+     * @returns {Map<number, { slide_id: string | null, hash: string, title?: string }[]>}
+     */
+    versionSlideRecords(caller, id, versions) {
+      const entry = editable(caller, id);
+      const wanted = new Set(versions);
+      return new Map(
+        entry.meta.versions
+          .filter((record) => wanted.has(record.version))
+          .map((record) => [record.version, record.slides]),
+      );
+    },
+
+    /**
+     * One earlier version's deck document and its slide records (id, title, hash, in order), for
+     * a caller who may change the deck (the level that lists its versions), so a person can see a
+     * slide as a version had it.
+     * @param {{ principal: string, groups?: string[] } | null} caller
+     * @param {string} id
+     * @param {number | string} version
+     */
+    async readVersion(caller, id, version) {
+      const entry = editable(caller, id);
+      const record = entry.meta.versions.find((candidate) => candidate.version === Number(version));
+      if (!record) throw new AxiError(`No version ${version} of this deck`, "NOT_FOUND");
+      const list = await readList(entry.meta.id, record);
+      const bytes = await files.read(storedPath(entry.meta.id, list, DECK_HTML_FILE) ?? `decks/${entry.meta.id}/none`);
+      if (!bytes) throw new AxiError(`Version ${version} has no ${DECK_HTML_FILE}`, "NOT_FOUND");
+      const html = bytes.toString("utf8");
+      return { version: record.version, html, slides: record.slides };
+    },
+
+    /**
+     * One file (a stylesheet, an image, a font) as an earlier version had it, for a caller who
+     * may change the deck; the path is checked like a published one.
+     * @param {{ principal: string, groups?: string[] } | null} caller
+     * @param {string} id
+     * @param {number | string} version
+     * @param {string} path
+     */
+    async readVersionFile(caller, id, version, path) {
+      const entry = editable(caller, id);
+      const record = entry.meta.versions.find((candidate) => candidate.version === Number(version));
+      if (!record) throw new AxiError("No such file", "NOT_FOUND");
+      const clean = assertDeckFilePath(path);
+      const stored = storedPath(entry.meta.id, await readList(entry.meta.id, record), clean);
+      const bytes = stored ? await files.read(stored) : null;
+      if (!bytes) throw new AxiError("No such file", "NOT_FOUND");
+      return bytes;
     },
 
     /**

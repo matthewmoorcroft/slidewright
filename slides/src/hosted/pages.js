@@ -165,9 +165,11 @@ export function messagePage({ title, message, back = { href: "/", label: "All de
  * @param {string} html the deck's deck.html
  * @param {number} number 1-based slide number
  * @param {string} deckId
+ * @param {string} [filesBase] where the slide's relative files are served, by default the deck's
+ *   current files; a past version names its own folder so its slide shows as it was
  * @returns {string | null} null when the deck has no such slide
  */
-export function slideDocument(html, number, deckId) {
+export function slideDocument(html, number, deckId, filesBase = `${deckUrl(deckId)}/files/`) {
   const $ = cheerio.load(html);
   const all = $(".slide").toArray();
   const chosen = all[number - 1];
@@ -176,7 +178,7 @@ export function slideDocument(html, number, deckId) {
   for (const slide of all) if (!keep.has(slide)) $(slide).remove();
   $(".speaker-notes, .ls-add-slide, .ls-notes").remove();
   $('script[src^="/sdk.js"], script[data-ls-review-fit]').remove();
-  pointFilesAtDeck($, deckId);
+  pointFilesAt($, filesBase);
   $("head").append(
     `<style data-hosted-frame>html, body { margin: 0 !important; padding: 0 !important; width: 1280px; height: 720px; overflow: hidden !important; display: block !important; } .slide { margin: 0 !important; }</style>`,
   );
@@ -196,7 +198,7 @@ export function presentDocument(html, deckId) {
 }
 
 /** A deck's relative file references name its published files, whatever address the page has. */
-function pointFilesAtDeck($, deckId) {
+function pointFilesAt($, filesBase) {
   $("base").remove();
-  $("head").prepend(`<base href="${esc(deckUrl(deckId))}/files/">`);
+  $("head").prepend(`<base href="${esc(filesBase)}">`);
 }

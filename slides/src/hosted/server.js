@@ -21,6 +21,7 @@ import { isOpaqueOriginFontLoad } from "../font-cors.js";
 import { createSdkJs } from "../../../src/server.js";
 import { createAssets } from "./assets.js";
 import { COMMENT_LIMITS } from "./comments.js";
+import { HISTORY_CONTENT_SECURITY_POLICY, historyListPage, historyVersionPage } from "./history-page.js";
 import { createMcpHandler } from "./mcp.js";
 import {
   LIBRARY_CONTENT_SECURITY_POLICY,
@@ -223,9 +224,19 @@ function decodeFiles(files) {
  *   allowedOrigins?: string[],
  *   serverInfo: { name: string, version: string },
  *   assetsDir?: string,
- * }} options `assetsDir` is where a bundled app keeps chrome.css, chrome-client.js and library.css.
+ *   now?: () => Date,
+ * }} options `assetsDir` is where a bundled app keeps chrome.css, chrome-client.js and library.css;
+ *   `now` is the clock the History page counts a version's age from.
  */
-export function createHostedServer({ store, identify, groupsFor, allowedOrigins = [], serverInfo, assetsDir }) {
+export function createHostedServer({
+  store,
+  identify,
+  groupsFor,
+  allowedOrigins = [],
+  serverInfo,
+  assetsDir,
+  now = () => new Date(),
+}) {
   const mcp = createMcpHandler({ store, serverInfo });
   const origins = new Set(allowedOrigins.map((origin) => origin.replace(/\/$/, "").toLowerCase()));
   const isAllowedOrigin = (value) => origins.has(String(value).replace(/\/$/, "").toLowerCase());
@@ -336,7 +347,7 @@ export function createHostedServer({ store, identify, groupsFor, allowedOrigins 
   }
 
   /** Every page, frame and asset: each starts at the deck store's readable check. */
-  async function handlePage({ method, pathname, search, headers, caller }) {
+  async function handlePage({ method, pathname, search, headers, caller, body }) {
     if (method === "GET" && pathname === "/") {
       const decks = store.visibleDecks(caller).map((meta) => ({
         id: meta.id,
@@ -380,6 +391,7 @@ export function createHostedServer({ store, identify, groupsFor, allowedOrigins 
           you: caller.principal,
           access,
           canResolve,
+          history: can(caller, view.meta, "publish") && view.meta.source === "hosted",
           chat: state,
         }),
         EDIT_PAGE_POLICY,
@@ -414,6 +426,11 @@ export function createHostedServer({ store, identify, groupsFor, allowedOrigins 
       return page(200, html, PRESENT_CONTENT_SECURITY_POLICY);
     }
 
+    if (rest === "history" || rest === "history/" || rest.startsWith("history/")) {
+      const inner = rest.slice("history".length).replace(/^\//, "");
+      return handleHistory({ method, id, rest: inner, search, headers, caller, body });
+    }
+
     // A deck's files are served under the review's and the frame's base address and beside the presentation.
     const file = /^(?:files|present|artifact)\/(.+)$/.exec(rest);
     if (method === "GET" && file) {
@@ -423,25 +440,113 @@ export function createHostedServer({ store, identify, groupsFor, allowedOrigins 
       } catch {
         throw new AxiError("No such file", "NOT_FOUND");
       }
-      const bytes = await store.readFile(caller, id, path);
-      const type = FILE_TYPES[path.slice(path.lastIndexOf(".")).toLowerCase()] ?? "application/octet-stream";
-      return {
-        status: 200,
-        headers: {
-          "content-type": type,
-          "content-security-policy": SLIDE_CONTENT_SECURITY_POLICY,
-          "cache-control": "no-store",
-          "x-content-type-options": "nosniff",
-          vary: "Origin",
-          // The sandboxed slide has an opaque origin, so only its own font loads need CORS.
-          ...(isOpaqueOriginFontLoad({ headers }, path) ? { "access-control-allow-origin": "null" } : {}),
-        },
-        body: bytes,
-      };
+      return fileAnswer(await store.readFile(caller, id, path), path, headers);
     }
 
     // Reading the deck first keeps a stranger's answer the same for every unknown address.
     store.readable(caller, id);
+    throw new AxiError("Not found", "NOT_FOUND");
+  }
+
+  /** A deck file as a response: sandboxed like a slide, with CORS only for the slide's own font loads. */
+  function fileAnswer(bytes, path, headers) {
+    const type = FILE_TYPES[path.slice(path.lastIndexOf(".")).toLowerCase()] ?? "application/octet-stream";
+    return {
+      status: 200,
+      headers: {
+        "content-type": type,
+        "content-security-policy": SLIDE_CONTENT_SECURITY_POLICY,
+        "cache-control": "no-store",
+        "x-content-type-options": "nosniff",
+        vary: "Origin",
+        // The sandboxed slide has an opaque origin, so only its own font loads need CORS.
+        ...(isOpaqueOriginFontLoad({ headers }, path) ? { "access-control-allow-origin": "null" } : {}),
+      },
+      body: bytes,
+    };
+  }
+
+  /**
+   * The History page and what it needs, all under `/deck/<id>/history`. Every route needs the
+   * level that lists the deck's versions (CAN_EDIT on a hosted deck), and goes through the same
+   * store methods as the `list_versions` and `restore_version` tools.
+   */
+  async function handleHistory({ method, id, rest, search, headers, caller, body }) {
+    if (method === "GET" && rest === "") {
+      const requested = search.get("version");
+      const listed = store.listVersions(caller, id, { all: true });
+      const base = { id, title: store.readable(caller, id).meta.title, current: listed.version };
+      if (requested !== null) {
+        const number = Number(requested);
+        const version = listed.versions.find((entry) => entry.version === number);
+        if (!Number.isInteger(number) || !version) throw new AxiError("No such version", "NOT_FOUND");
+        const records = store.versionSlideRecords(caller, id, [number - 1, number]);
+        return page(
+          200,
+          historyVersionPage({
+            ...base,
+            version,
+            before: records.get(number - 1) ?? null,
+            after: records.get(number) ?? [],
+          }),
+          HISTORY_CONTENT_SECURITY_POLICY,
+        );
+      }
+      const numbers = listed.versions.flatMap((entry) => [entry.version, entry.version - 1]);
+      const restored = search.get("restored");
+      const notice =
+        restored === "unchanged"
+          ? "That is already the current version, so nothing changed."
+          : /^\d{1,9}$/.test(restored ?? "")
+            ? `Restored as version ${restored}.`
+            : undefined;
+      return page(
+        200,
+        historyListPage({
+          ...base,
+          now: now(),
+          versions: listed.versions,
+          slideRecords: store.versionSlideRecords(caller, id, numbers),
+          notice,
+        }),
+        HISTORY_CONTENT_SECURITY_POLICY,
+      );
+    }
+
+    const frame = /^v\/(\d{1,9})\/slides\/(\d{1,5})$/.exec(rest);
+    if (method === "GET" && frame) {
+      const view = await store.readVersion(caller, id, Number(frame[1]));
+      const html = slideDocument(view.html, Number(frame[2]), id, `${deckUrl(id)}/history/v/${view.version}/files/`);
+      if (html === null) throw new AxiError("No such slide", "NOT_FOUND");
+      return page(200, html, SLIDE_FRAME_POLICY);
+    }
+
+    const versionFile = /^v\/(\d{1,9})\/files\/(.+)$/.exec(rest);
+    if (method === "GET" && versionFile) {
+      let path;
+      try {
+        path = decodeURIComponent(versionFile[2]);
+      } catch {
+        throw new AxiError("No such file", "NOT_FOUND");
+      }
+      return fileAnswer(await store.readVersionFile(caller, id, Number(versionFile[1]), path), path, headers);
+    }
+
+    if (method === "POST" && rest === "restore") {
+      // A form post: the same-origin check in `handle` has already refused another site's page.
+      const form = new URLSearchParams(body.toString("utf8"));
+      const result = await store.restoreVersion({
+        caller,
+        deck: id,
+        version: form.get("version") ?? undefined,
+        baseVersion: form.get("base") ?? undefined,
+      });
+      const where = result.unchanged ? "unchanged" : String(result.version);
+      return redirect(`${deckUrl(id)}/history?restored=${where}`);
+    }
+
+    // Reading the versions first keeps a stranger's answer the same for every unknown address.
+    store.listVersions(caller, id, { limit: 1 });
     throw new AxiError("Not found", "NOT_FOUND");
   }
 
@@ -517,7 +622,7 @@ export function createHostedServer({ store, identify, groupsFor, allowedOrigins 
       }
 
       if (pageRequest) {
-        return await handlePage({ method, pathname, search, headers, caller });
+        return await handlePage({ method, pathname, search, headers, caller, body });
       }
 
       if (method === "GET") {
