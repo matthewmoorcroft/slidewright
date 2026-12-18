@@ -514,7 +514,8 @@ async function pollCommand(args) {
   const takeover = args.includes("--takeover");
   const agentReply = await resolveAgentReply(args);
   const absolute = await canonicalFile(file);
-  // `--no-start` is for a caller that only wants to look: it never starts, replaces or stops a server.
+  // slidewright: `--no-start` is internal, for the hosted deck poll's look for local notes: it never
+  // starts, replaces or stops a server.
   const baseUrl = args.includes("--no-start") ? await runningServerOnly() : await ensureServer();
   const timeoutMs = flagValue(args, "--timeout-ms");
   const query = new URLSearchParams({ file: absolute });
@@ -1938,8 +1939,6 @@ async function probeHealth(baseUrl, { reconcileNetwork, timeoutMs }) {
   return health && typeof health === "object" ? health : null;
 }
 
-// `reloadKey` names the session this invocation is about to open. A version-driven replacement
-// reloads that chrome only; every other open review page is told it is outdated and left alone.
 async function runningServerOnly() {
   const { baseUrl, health, foreign } = await findRunningServer(defaultPort());
   if (foreign || health?.app !== SERVER_APP_ID || shouldRestartServer(VERSION, health)) {
@@ -1948,6 +1947,8 @@ async function runningServerOnly() {
   return baseUrl;
 }
 
+// `reloadKey` names the session this invocation is about to open. A version-driven replacement
+// reloads that chrome only; every other open review page is told it is outdated and left alone.
 async function ensureServer({ forceRestart = false, reloadKey = "" } = {}) {
   const port = defaultPort();
   const requiredHosts = await requiredServerHosts();

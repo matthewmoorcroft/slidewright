@@ -171,3 +171,45 @@ test("`deck poll` on a deck the app holds starts no local server when none is ru
   assert.equal(polled.status, "timeout");
   await assert.rejects(fetch(`http://127.0.0.1:${idle}/health`), "no server was started on the idle port");
 });
+
+test("the local Edit page of a deck the app holds has no slide editing, and a slide edit sent to it is refused", async (t) => {
+  const app = await startApp(t);
+  const { base, deck } = await startLocal(t, app);
+  const local = await deck("local-copy");
+  const held = await deck("held-copy", { url: app.url, id: "held-copy" });
+
+  const editable = readFileSync(local.reviewFile, "utf8");
+  assert.match(editable, /class="ls-add-slide"/);
+  assert.match(editable, /class="ls-slide-tools"/);
+  const view = readFileSync(held.reviewFile, "utf8");
+  assert.doesNotMatch(view, /class="ls-add-slide"/);
+  assert.doesNotMatch(view, /ls-slide-tools"/);
+
+  const deckFile = path.join(held.deckDir, "deck.html");
+  const before = readFileSync(deckFile, "utf8");
+  const slideId = /data-slide-id="([^"]+)"/.exec(before)?.[1];
+  assert.ok(slideId, "the scaffold stamps slide ids");
+  const refused = await fetch(`${base}/api/deck-edit/${held.key}`, {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: base },
+    body: JSON.stringify({ items: [{ type: "slide-op", op: "delete", slide_id: slideId }] }),
+  });
+  assert.equal(refused.status, 400);
+  assert.match((await refused.json()).error, /held by the app/);
+  assert.equal(readFileSync(deckFile, "utf8"), before, "the folder was not written");
+  // The same edit on a deck whose source is the folder still applies.
+  const applied = await fetch(`${base}/api/deck-edit/${local.key}`, {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: base },
+    body: JSON.stringify({
+      items: [
+        {
+          type: "slide-op",
+          op: "delete",
+          slide_id: /data-slide-id="([^"]+)"/.exec(readFileSync(path.join(local.deckDir, "deck.html"), "utf8"))?.[1],
+        },
+      ],
+    }),
+  });
+  assert.equal(applied.status, 200);
+});
