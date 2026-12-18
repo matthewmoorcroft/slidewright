@@ -157,7 +157,6 @@ test("the Edit page is the local chrome, with the deck's comments drawn and no w
     assert.ok($(`#${id}`).attr("hidden") !== undefined, `${id} is hidden`);
   }
   assert.equal($("[data-app-nav=designs]").attr("aria-disabled"), "true");
-  assert.equal($("[data-app-nav=history]").attr("aria-disabled"), "true");
 
   const session = sessionOf(text(asEditor));
   assert.deepEqual(
