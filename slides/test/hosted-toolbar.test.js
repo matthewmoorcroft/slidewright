@@ -13,6 +13,7 @@ import * as cheerio from "cheerio";
 
 import { createDeckStore, memoryFiles } from "../src/hosted/deck-store.js";
 import { createHostedServer } from "../src/hosted/server.js";
+import { loadAsReviewCopy } from "./hosted-review-copy.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const SAMPLE = readFileSync(path.join(root, "examples/cleaner-air/deck.html"), "utf8");
@@ -26,7 +27,7 @@ const STRANGER = "stranger@example.com";
 
 let clock = 0;
 
-/** The app with the sample deck adopted, and a way to call it as a person the way the page does. */
+/** The app with the sample deck published into it, and a way to call it as a person the way the page does. */
 async function app() {
   const store = createDeckStore(memoryFiles(), { now: () => new Date(Date.UTC(2026, 11, 14, 12, 0, clock++)) });
   await store.publish({
@@ -38,7 +39,6 @@ async function app() {
       { principal: BEN, level: "CAN_EDIT" },
       { principal: VIEWER, level: "CAN_VIEW" },
     ],
-    adopt: true,
   });
   const server = createHostedServer({
     store,
@@ -221,7 +221,7 @@ test("Undo restores the version before the change as a new version, and nothing 
     [
       [3, ANNA, "restore", "Undid: slide 1: move up"],
       [2, ANNA, "toolbar", "slide 1: move up"],
-      [1, OWNER, "adopt", "Adopted from a local deck"],
+      [1, OWNER, "publish", "Published from a local deck"],
     ],
   );
   // The undone change is still a version and can be restored by an agent's restore_version.
@@ -302,14 +302,15 @@ test("an editor's page is built with the toolbar and each slide's hash, a viewer
   assert.equal(viewerDoc(".ls-slide-tools, [data-ls-hash], .ls-add-slide").length, 0, "a viewer's build has no tools");
 });
 
-test("a deck whose source stays on its owner's computer gets no toolbar, whoever opens it", async () => {
-  const store = createDeckStore(memoryFiles(), {});
-  await store.publish({
+test("a review copy, whose source stays on its owner's computer, gets no toolbar, whoever opens it", async () => {
+  const files = memoryFiles();
+  await createDeckStore(files, {}).publish({
     caller: { principal: OWNER },
     id: ID,
     files: [{ path: "deck.html", bytes: Buffer.from(SAMPLE) }],
     grants: [{ principal: ANNA, level: "CAN_EDIT" }],
   });
+  const store = await loadAsReviewCopy(files, ID);
   const server = createHostedServer({
     store,
     identify: (headers) => ({ principal: headers["x-user"] }),

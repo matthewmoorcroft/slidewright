@@ -39,7 +39,7 @@ async function until(check, timeoutMs = 40_000) {
 }
 
 /**
- * The hosting server on a free port with `example` adopted, and a headless Chrome to open it as
+ * The hosting server on a free port with `example` published, and a headless Chrome to open it as
  * a named person, as the page does.
  * @param {import("node:test").TestContext} t
  * @param {{ example: string, deck: string, offset: number }} deckRef
@@ -60,7 +60,6 @@ async function start(t, { example, deck, offset }) {
       { principal: "ben@example.com", level: "CAN_EDIT" },
       { principal: "viewer@example.com", level: "CAN_VIEW" },
     ],
-    adopt: true,
   });
   const port = 21_000 + ((process.pid + offset) % 20_000);
   const app = createHostedServer({

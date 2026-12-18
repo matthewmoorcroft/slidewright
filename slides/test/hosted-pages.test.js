@@ -168,8 +168,8 @@ test("the Edit page is the local chrome, with the deck's comments drawn and no w
       canResolve: true,
       people: [OWNER.principal, EDITOR.principal, VIEWER.principal],
       stateUrl: `/api/${DECK}/state`,
-      // A deck published for review only, its source kept by its owner: nothing here to edit.
-      toolbarUrl: "",
+      // The app holds the deck and this person can edit it: their page sends toolbar changes here.
+      toolbarUrl: `/api/decks/${DECK}/toolbar`,
     },
   );
   assert.equal(session.hosted.you, EDITOR.principal);
@@ -194,7 +194,7 @@ test("the Edit page has no edit routes behind it: instant edits, deck edits and 
     const answer = await postJson(handle, OWNER, url, { op: "text", value: "changed" });
     assert.equal(answer.status, 404, url);
   }
-  const page = text(await get(handle, OWNER, `/deck/${DECK}/artifact/index.html`));
+  const page = text(await get(handle, VIEWER, `/deck/${DECK}/artifact/index.html`));
   const review = cheerio.load(page);
   for (const edit of ["[data-lavish-action]", ".ls-add-slide", "[contenteditable]", "[data-edit-text]"]) {
     assert.equal(review(edit).length, 0, `${edit} is not in the review build`);
