@@ -221,7 +221,7 @@ test("a write from another site is refused on /mcp and publish, whichever header
       handle,
       EDITOR,
       `/api/decks/${id}/versions`,
-      { files: deckFiles().map((file) => ({ path: file.path, base64: file.bytes.toString("base64") })) },
+      { adopt: true, files: deckFiles().map((file) => ({ path: file.path, base64: file.bytes.toString("base64") })) },
       extra,
     );
   const refused = [

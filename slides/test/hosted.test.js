@@ -374,7 +374,23 @@ test("requests: identity is required, cross-site writes are refused, publish goe
 
   const files = deckFiles().map((file) => ({ path: file.path, base64: file.bytes.toString("base64") }));
   const publish = (caller, id, extra = {}) =>
-    handle({ method: "POST", url: `/api/decks/${id}/versions`, headers: as(caller), body: body({ files, ...extra }) });
+    handle({
+      method: "POST",
+      url: `/api/decks/${id}/versions`,
+      headers: as(caller),
+      body: body({ files, adopt: true, ...extra }),
+    });
+  // An older slidewright publishes without `adopt` and would leave a folder that looks local while the app holds the deck.
+  const older = await handle({
+    method: "POST",
+    url: "/api/decks/older-client/versions",
+    headers: as(OWNER),
+    body: body({ files }),
+  });
+  assert.equal(older.status, 400);
+  assert.match(parse(older).error, /update slidewright/);
+  const listed = parse(await handle({ method: "GET", url: "/api/decks", headers: as(OWNER) }));
+  assert.ok(!listed.decks.some((deck) => deck.id === "older-client"), "a refused publish stores nothing");
   assert.equal((await publish(STRANGER, "cleaner-air-1234abcd")).status, 404);
   assert.equal(
     (await publish(VIEWER, "cleaner-air-1234abcd")).status,
@@ -396,7 +412,7 @@ test("requests: identity is required, cross-site writes are refused, publish goe
         method: "POST",
         url: "/api/decks/y/versions",
         headers: as(OWNER),
-        body: body({ files: [{ path: "../deck.html", base64: "" }] }),
+        body: body({ adopt: true, files: [{ path: "../deck.html", base64: "" }] }),
       })
     ).status,
     400,

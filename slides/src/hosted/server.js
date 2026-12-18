@@ -692,6 +692,14 @@ export function createHostedServer({
       const publish = /^\/api\/decks\/([^/]+)\/versions$/.exec(pathname);
       if (publish && method === "POST") {
         const request = parseJson(body);
+        // Every publish puts the deck in the app, and only a client that writes deck.json's `hosted` pointer
+        // sends `adopt: true`. An older client would leave a folder that looks local while the app holds the deck.
+        if (request.adopt !== true) {
+          throw new AxiError(
+            "This slidewright is too old to publish into the app: update slidewright, then run `deck hosted publish` again",
+            "VALIDATION_ERROR",
+          );
+        }
         const { grants, revoke } = parseAccessChange({ grants: request.grants });
         if (revoke.length)
           throw new AxiError("A publish only adds grants; use the access route to remove one", "VALIDATION_ERROR");

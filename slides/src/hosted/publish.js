@@ -320,7 +320,7 @@ async function publish(positional, flags, { fetchImpl, token }) {
       body: {
         title: flags.title,
         grants,
-        // Old name for what every publish now does; an app still on the earlier build needs it to hold the deck.
+        // The app refuses a publish without it: only a client that writes the `hosted` pointer below may put a deck in.
         adopt: true,
         note: flags.note,
         files: upload.map((file) => ({ path: file.path, base64: file.bytes.toString("base64") })),

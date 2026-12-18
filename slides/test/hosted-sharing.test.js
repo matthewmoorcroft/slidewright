@@ -623,7 +623,11 @@ test("a publish carries group grants but can only add, and needs CAN_MANAGE to c
   const { request, store } = await app();
   const files = deckFiles().map((file) => ({ path: file.path, base64: file.bytes.toString("base64") }));
   const publish = (name, extra) =>
-    request(name, { method: "POST", url: "/api/decks/new-deck/versions", body: body({ files, ...extra }) });
+    request(name, {
+      method: "POST",
+      url: "/api/decks/new-deck/versions",
+      body: body({ files, adopt: true, ...extra }),
+    });
   const created = await publish("owner", { grants: [{ principal: "group:reviewers", level: "view" }] });
   assert.equal(created.status, 201);
   assert.deepEqual(parse(created).grants, [{ principal: "reviewers", kind: "group", level: "CAN_VIEW" }]);
