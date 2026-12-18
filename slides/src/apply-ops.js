@@ -50,6 +50,20 @@ import {
 } from "./slide-ids.js";
 
 export const DIRECT_EDIT_TYPES = Object.freeze(["slide-op", "slide-text-edit", "deck-op"]);
+
+const INSTANT_SLIDE_OPS = new Set(["delete", "duplicate", "move", "skip", "play", "keep-variant"]);
+
+/**
+ * Whether a direct edit is one the Edit page's toolbar applies at once, on a local deck and on a
+ * hosted one: the slide operations that need no judgement, in-place text edits and the motion
+ * switch.
+ */
+export function isInstantEdit(target) {
+  if (!target || typeof target !== "object") return false;
+  if (target.type === "slide-op") return INSTANT_SLIDE_OPS.has(target.op);
+  if (target.type === "slide-text-edit") return true;
+  return target.type === "deck-op" && target.op === "motion";
+}
 const SLIDE_OPS = Object.freeze(["delete", "duplicate", "move", "skip", "play", "variant", "keep-variant"]);
 // Versions of one slide carry data-variant="<the original slide's id>" until one is kept.
 const VARIANT_ATTR = "data-variant";

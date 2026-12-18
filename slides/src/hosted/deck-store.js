@@ -777,6 +777,7 @@ export function createDeckStore(files, { now = () => new Date(), maxEvents = COM
         return {
           unchanged: false,
           version: committed.version,
+          note: committed.record.note,
           touched: committed.record.touched,
           slides: committed.slides.length,
           report: result.report,
