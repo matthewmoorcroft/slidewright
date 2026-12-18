@@ -130,12 +130,24 @@ export function commentFromPrompt(prompt) {
 /**
  * The chrome page for a deck. `chat` is the first paint of the Conversation panel; the page then
  * follows the deck through its state route.
+ * `exports` shows the Export menu, which the page asks the app for (PDF, PowerPoint and GIF).
  * @param {{ deck: { id: string, title: string }, html: string, version: number, you: string,
  *   access: string, canResolve: boolean, history: boolean, chat: ReturnType<typeof chatState>,
- *   people?: string[] }} view
+ *   people?: string[], exports?: boolean }} view
  *   `history` is whether the top bar's History item opens the deck's History page for this person.
  */
-export function editPage({ deck, html, version, you, access, canResolve, history, chat, people = [] }) {
+export function editPage({
+  deck,
+  html,
+  version,
+  you,
+  access,
+  canResolve,
+  history,
+  chat,
+  people = [],
+  exports = false,
+}) {
   const head = extractArtifactHead(html);
   return createChromeHtml(
     { key: deck.id, file: deck.title, status: "active", chat: chat.chat, chat_revision: chat.chat_revision },
@@ -154,6 +166,7 @@ export function editPage({ deck, html, version, you, access, canResolve, history
         canResolve,
         history,
         people,
+        exports,
         stateUrl: `/api/${encodeURIComponent(deck.id)}/state`,
       },
     },

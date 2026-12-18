@@ -1,4 +1,4 @@
-// Export in the hosting app (SLID-47, piece 8): the app's server builds PDF, PowerPoint and GIF
+// Export in the hosting app: the app's server builds PDF, PowerPoint and GIF
 // files from a deck's current version with the local exporter. These tests call the request
 // handler in process and stand a recording exporter in for Chrome; the real Chrome journey is in
 // hosted-export.browser.test.js.
@@ -276,4 +276,26 @@ test("a job's deck folder is removed when it ends and everything goes on dispose
   exporter.dispose();
   assert.deepEqual(readdirSync(tmpRoot), []);
   rmSync(tmpRoot, { recursive: true, force: true });
+});
+
+test("the hosted Edit page shows the Export menu only when the app can export", async () => {
+  const { exportImpl } = recordingExporter();
+  const { call, exporter } = await setup({ exportImpl });
+  const page = async (caller) => (await call(caller, "GET", `/deck/${ID}/edit`)).body.toString();
+  const withMenu = await page(VIEWER);
+  assert.match(withMenu, new RegExp(`<details class="export-menu" data-export-menu data-deck-id="${ID}"`));
+  assert.match(withMenu, /<script src="\/deck-export\.js" defer><\/script>/);
+  assert.doesNotMatch(withMenu, /data-export-format="gslides"/, "Google Slides stays local");
+  assert.match(withMenu, /data-export-format="pdf"/);
+  exporter.dispose();
+
+  const store = createDeckStore(memoryFiles());
+  await store.publish({ caller: OWNER, id: ID, files: [{ path: "deck.html", bytes: Buffer.from(SAMPLE) }] });
+  const bare = createHostedServer({
+    store,
+    identify: (headers) => callerFromHeaders(headers, ["x-forwarded-email"]),
+    serverInfo: { name: "bare", version: "0" },
+  });
+  const without = await bare.handle({ method: "GET", url: `/deck/${ID}/edit`, headers: as(OWNER) });
+  assert.doesNotMatch(without.body.toString(), /data-export-menu/);
 });

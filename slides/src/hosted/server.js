@@ -414,6 +414,7 @@ export function createHostedServer({
           history: can(caller, view.meta, "publish") && view.meta.source === "hosted",
           chat: state,
           people: store.people(caller, id),
+          exports: Boolean(exporter),
         }),
         EDIT_PAGE_POLICY,
         { "x-frame-options": "DENY" },

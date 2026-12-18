@@ -85,13 +85,18 @@ export const EXPORT_PANEL_SCRIPT = '<script src="/deck-export.js" defer></script
  * The Export menu for a deck's top bar: a disclosure listing each format. Each item opens the
  * export panel over the page and starts that format; "All export options" only opens it. Without
  * the panel's script the items are links to the deck's Edit page with the panel open.
+ * `hosted` is the hosting app's menu, which has no Google Slides item: that upload uses the
+ * person's own Google sign-in, which only their computer holds.
  * @param {{ id: string, title?: string }} deck
+ * @param {{ hosted?: boolean }} [options]
  */
-export function exportMenuHtml(deck) {
-  const items = EXPORT_MENU.map(
-    ({ format, label, hint }) =>
-      `<a href="${escapeHtml(exportPanelUrl(deck.id, format))}" data-export-format="${format}">${escapeHtml(label)}<small>${escapeHtml(hint)}</small></a>`,
-  ).join("");
+export function exportMenuHtml(deck, { hosted = false } = {}) {
+  const items = EXPORT_MENU.filter(({ format }) => !(hosted && format === "gslides"))
+    .map(
+      ({ format, label, hint }) =>
+        `<a href="${escapeHtml(exportPanelUrl(deck.id, format))}" data-export-format="${format}">${escapeHtml(label)}<small>${escapeHtml(hint)}</small></a>`,
+    )
+    .join("");
   return `${EXPORT_MENU_STYLE}<details class="export-menu" data-export-menu data-deck-id="${escapeHtml(deck.id)}" data-deck-title="${escapeHtml(deck.title ?? "")}"><summary title="Export this deck">${EXPORT_ICON}<span>Export</span></summary><div class="export-menu-list" role="menu">${items}<a href="${escapeHtml(exportPanelUrl(deck.id))}" data-export-open>All export options<small>Animations, a GIF of one slide, last exports</small></a></div></details>${EXPORT_PANEL_SCRIPT}`;
 }
 
@@ -372,6 +377,11 @@ export function deckExportClient(config) {
         link.href = file.download;
         link.download = "";
         line.append(link);
+      }
+      // The app keeps no history of exports: each card above lists the person's own file still held.
+      if (config.hosted) {
+        recent.replaceChildren();
+        return;
       }
       recent.replaceChildren(el("h3", "", "Recent exports"));
       if (!state.recent?.length) {

@@ -1,6 +1,7 @@
-// The hosting app's export with a real headless Chrome (SLID-47, piece 8): a deck published into
-// the app's store comes back as a PDF, a PowerPoint and a GIF through the request handler, as the
-// Export menu asks for them. Opt-in, like the other browser suites:
+/* global document, window */
+// The hosting app's export with a real headless Chrome: a deck published into
+// the app's store comes back as a PDF, a PowerPoint and a GIF through the request handler, and a
+// person exports it from the hosted Edit page's Export menu in a real browser. Opt-in, like the other browser suites:
 //   LAVISH_AXI_BROWSER_E2E=1 node --test slides/test/hosted-export.browser.test.js
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -9,6 +10,7 @@ import path from "node:path";
 import test from "node:test";
 import { inflateSync } from "node:zlib";
 
+import { launchBrowser } from "../src/browser.js";
 import { decodeGif } from "../src/gif.js";
 import { createDeckStore, memoryFiles } from "../src/hosted/deck-store.js";
 import { createHostedExporter } from "../src/hosted/export.js";
@@ -24,7 +26,7 @@ const SLIDES = `<div class="slide" id="slide-1"><h1>Build</h1><ul><li data-step=
 <div class="slide" id="slide-2"><h1>Plain</h1><p style="margin:0 96px">Second slide</p></div>
 <div class="slide" id="slide-3" data-skip><h1>Backup</h1></div>`;
 
-async function publishedServer(t) {
+async function publishedServer(t, { allowedOrigin = "" } = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), "hosted-export-browser-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const deckDir = path.join(dir, "deck");
@@ -41,6 +43,7 @@ async function publishedServer(t) {
   const server = createHostedServer({
     store,
     identify: (headers) => callerFromHeaders(headers, ["x-forwarded-email"]),
+    allowedOrigins: allowedOrigin ? [allowedOrigin] : [],
     serverInfo: { name: "test", version: "0" },
     exporter,
   });
@@ -67,7 +70,7 @@ async function publishedServer(t) {
     }
     throw new Error("the export never finished");
   }
-  return { exportFile, call };
+  return { exportFile, call, server };
 }
 
 function pdfText(bytes) {
@@ -122,5 +125,60 @@ test(
     assert.equal(gif.height, 720);
     assert.equal(gif.loop, 0);
     assert.ok(gif.frames.length > 3, `${gif.frames.length} frames`);
+  },
+);
+
+test(
+  "the hosted Edit page's Export menu opens the panel and exports a PDF in the app, with no Google Slides",
+  { skip: !runBrowserE2e, timeout: 180_000 },
+  async (t) => {
+    const port = 21_000 + (process.pid % 20_000);
+    const { server } = await publishedServer(t, { allowedOrigin: `http://127.0.0.1:${port}` });
+    const listening = await server.listen({ port });
+    const browser = await launchBrowser();
+    t.after(async () => {
+      await browser.close();
+      listening.close();
+    });
+    const page = await browser.newPage();
+    await page.setViewport({ width: 1440, height: 900 });
+    await page.setExtraHTTPHeaders({ "x-forwarded-email": VIEWER.principal });
+    await page.goto(`http://127.0.0.1:${port}/deck/hosted-export-deck/edit`, { waitUntil: "networkidle2" });
+    await page.waitForFunction(() => /** @type {any} */ (window).slidewrightExport);
+    const editUrl = page.url();
+    await page.click("[data-export-menu] summary");
+    await page.click('[data-export-menu] [data-export-format="pdf"]');
+    await page.waitForFunction(
+      () =>
+        /done|error/.test(document.querySelector("[data-export-panel] .dx-result")?.getAttribute("data-state") ?? ""),
+      { timeout: 150_000 },
+    );
+    const panel = await page.evaluate(() => ({
+      state: document.querySelector("[data-export-panel] .dx-result")?.getAttribute("data-state"),
+      text: document.querySelector("[data-export-panel] .dx-result")?.textContent ?? "",
+      cards: Array.from(document.querySelectorAll("[data-export-panel] .dx-card")).map(
+        (card) => /** @type {HTMLElement} */ (card).dataset.format,
+      ),
+      lede: document.querySelector("[data-export-panel] .dx-lede")?.textContent ?? "",
+      href: document.querySelector("[data-export-panel] .dx-result a")?.getAttribute("href") ?? "",
+    }));
+    assert.equal(panel.state, "done", panel.text);
+    assert.equal(page.url(), editUrl, "the export ran without leaving the deck");
+    assert.match(panel.text, /PDF ready/);
+    assert.match(panel.text, /2 pages/);
+    assert.ok(panel.cards.includes("pdf") && panel.cards.includes("pptx"), "PDF and PowerPoint are offered");
+    assert.ok(!panel.cards.includes("gslides"), "Google Slides is not offered in the app");
+    assert.match(panel.lede, /keeps the file for 10 minutes/);
+    const head = await page.evaluate(async (href) => {
+      const response = await fetch(href);
+      return {
+        status: response.status,
+        type: response.headers.get("content-type"),
+        bytes: (await response.arrayBuffer()).byteLength,
+      };
+    }, panel.href);
+    assert.equal(head.status, 200);
+    assert.equal(head.type, "application/pdf");
+    assert.ok(head.bytes > 1000);
   },
 );
