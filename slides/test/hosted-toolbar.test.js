@@ -130,7 +130,7 @@ test("a text edit and the motion switch are toolbar changes too, applied togethe
 test("a change made on a slide that moved on since the page read it is refused, naming the slide, and changes nothing", async () => {
   const { store, call } = await app();
   const state = (await call(ANNA, "GET", "")).body;
-  const [a, b, c] = state.slides;
+  const [, b, c] = state.slides;
   // Ben changes slide b after both pages read the deck.
   assert.equal(
     (
