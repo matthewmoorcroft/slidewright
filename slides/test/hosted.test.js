@@ -531,8 +531,8 @@ test("deck hosted publish posts the deck with the token, and decks lists", async
 test("deck hosted token --header prints one Authorization JSON object and asks the token command every time", async () => {
   const tokens = ['{"access_token":"first"}', "second"];
   const asked = [];
-  const run = (_shell, argv) => {
-    asked.push(argv[1]);
+  const run = (command) => {
+    asked.push(command);
     return { status: 0, stdout: tokens[asked.length - 1], stderr: "" };
   };
   const options = { run: /** @type {any} */ (run) };
