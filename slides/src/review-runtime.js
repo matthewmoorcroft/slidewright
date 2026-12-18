@@ -105,6 +105,8 @@ export function reviewRuntime(config, motion) {
       return false;
     }
     pendingText.clear();
+    // The save ends the session as far as the page's reload hold goes: the page reloads after it.
+    if (editing) announceEditing(false, true);
     say("Saved: " + result.summary + ". The page updates with it.", 6000);
     return true;
   }
@@ -490,8 +492,15 @@ export function reviewRuntime(config, motion) {
       button.textContent = on ? "Done editing" : "Edit text";
     }
     if (bannerEl) bannerEl.hidden = !on;
-    // A text-editing session is one change, saved when it ends.
-    if (!on && pendingText.size) change([]);
+    // A text-editing session is one change, saved when it ends. A hosted page holds its reload
+    // while the session is open and catches up once the save is answered.
+    if (!on && pendingText.size) change([]).then((saved) => announceEditing(false, saved));
+    else announceEditing(on, true);
+  }
+
+  function announceEditing(on, saved) {
+    const api = /** @type {any} */ (window).lavish;
+    if (api && typeof api.editing === "function") api.editing(on, saved);
   }
 
   function commit(node) {

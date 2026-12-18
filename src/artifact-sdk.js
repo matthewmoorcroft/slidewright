@@ -2554,8 +2554,14 @@ export function createArtifactSdk(
     });
   }
 
+  // Whether an Edit text session is open, so a hosted page does not reload under typed words.
+  function editing(on, saved) {
+    postArtifactMessage("slidewright:editing", { on: !!on, saved: saved !== false });
+  }
+
   /** @type {Window & { lavish?: unknown }} */ (window).lavish = {
     deckEdit,
+    editing,
     queuePrompt,
     sendQueuedPrompts,
     endSession,

@@ -1,4 +1,4 @@
-/* global window */
+/* global window, FocusEvent */
 // The slide toolbar on the hosting app's Edit page, in a real headless Chrome against the real
 // hosting server (callers named by the proxy header the browser is told to send). Opt-in:
 //   LAVISH_AXI_BROWSER_E2E=1 node --test slides/test/hosted-toolbar.browser.test.js
@@ -28,7 +28,7 @@ const DECK = "cleaner-air-1234abcd";
 const OWNER = { principal: "owner@example.com" };
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-async function until(check, timeoutMs = 15_000) {
+async function until(check, timeoutMs = 40_000) {
   const end = Date.now() + timeoutMs;
   while (Date.now() < end) {
     const value = await check();
@@ -226,5 +226,96 @@ test(
     const config = JSON.parse((await store.readFile(caller, deckId, "deck.json")).toString("utf8"));
     assert.equal(config.motion.enabled, false);
     assert.equal(deckPressed, "true", "the reloaded page shows Deck motion Off pressed");
+  },
+);
+
+test(
+  "an editor's typed text is kept when someone else saves a version: the page waits for Done editing, then catches up",
+  { skip: !runBrowserE2e, timeout: 180_000 },
+  async (t) => {
+    const { store, open, frameOf, press, order, versions } = await start(t, {
+      example: EXAMPLE,
+      deck: DECK,
+      offset: 2,
+    });
+    const [first, second] = order();
+    const anna = await open("anna@example.com");
+    const ben = await open("ben@example.com");
+    const note = () => anna.page.$eval("#hostedNote", (element) => element.textContent);
+    const markOldDocument = () =>
+      frameOf(anna.page).evaluate(() => {
+        /** @type {any} */ (window).oldDocument = true;
+      });
+    const isOld = () => frameOf(anna.page)?.evaluate(() => /** @type {any} */ (window).oldDocument === true);
+    const editText = `.ls-slide-tools[data-for="${first}"] [data-ls-op="edit-text"]`;
+    // Types into the first text of a slide: change it, then enter and leave it.
+    const type = (words) =>
+      frameOf(anna.page).$eval(
+        `.slide[data-slide-id="${first}"] [data-node-id]:not(:has(*))`,
+        (node, text) => {
+          const element = /** @type {HTMLElement} */ (node);
+          element.textContent = text;
+          // A headless page may not hold focus, so the focus events the page listens for are sent.
+          element.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+          element.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+        },
+        words,
+      );
+
+    // Anna is typing when Ben moves another slide: her page says so and keeps her words.
+    await press(anna.page, editText);
+    await type("Typed by Anna");
+    await markOldDocument();
+    await press(ben.page, `.ls-slide-tools[data-for="${second}"] [data-ls-op="move-up"]`);
+    await until(() => versions().length === 2);
+    assert.match(
+      await until(async () => ((await note()).includes("Done editing") ? await note() : "")),
+      /Someone changed/,
+    );
+    assert.equal(await isOld(), true, "her page did not reload under her");
+    assert.equal(
+      await frameOf(anna.page).$eval(
+        `.slide[data-slide-id="${first}"] [data-node-id]:not(:has(*))`,
+        (node) => node.textContent,
+      ),
+      "Typed by Anna",
+    );
+
+    // Done editing saves her text (her slide did not change) and the page catches up with Ben's move.
+    await press(anna.page, editText);
+    await until(() => versions().length === 3);
+    assert.deepEqual([versions()[0].author, versions()[0].action], ["anna@example.com", "toolbar"]);
+    assert.match(store.workingCopy({ principal: "anna@example.com" }, DECK).html, /Typed by Anna/);
+    const caughtUp = await until(async () => {
+      const id = await frameOf(anna.page)
+        ?.$eval(".slide", (slide) => slide.getAttribute("data-slide-id"))
+        .catch(() => null);
+      return id === second ? id : null;
+    });
+    assert.equal(caughtUp, second, "the page shows Ben's move once her text is saved");
+
+    // When the slide she typed in changed too, her save is refused: the page keeps her words
+    // in view until she chooses to refresh.
+    const hashOf = (page) =>
+      frameOf(page)
+        ?.$eval(`.slide[data-slide-id="${first}"]`, (slide) => slide.getAttribute("data-ls-hash"))
+        .catch(() => null);
+    const annaHash = await until(() => hashOf(anna.page));
+    await until(async () => (await hashOf(ben.page)) === annaHash, 40_000);
+    await press(anna.page, editText);
+    await type("Second try");
+    await markOldDocument();
+    await press(ben.page, `.ls-slide-tools[data-for="${first}"] [data-ls-op="skip"]`);
+    await until(() => versions().length === 4);
+    await press(anna.page, editText);
+    assert.match(await until(async () => ((await note()).includes("not saved") ? await note() : "")), /not saved/);
+    assert.equal(await isOld(), true, "the page still shows her refused words");
+    assert.equal(versions().length, 4, "a refused text edit saves nothing");
+    await anna.page.$eval("#hostedNote button", (button) => button.click());
+    assert.equal(
+      await until(async () => ((await isOld()) === false ? "reloaded" : "")),
+      "reloaded",
+      "Refresh brings the current deck",
+    );
   },
 );

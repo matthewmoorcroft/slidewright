@@ -12,6 +12,10 @@ const HOSTED = sessionData.hosted && typeof sessionData.hosted === "object" ? se
 // The deck version the page shows; a note is stamped with it when queued, so it is anchored to
 // the slide as the person saw it even if a newer version arrives before they send.
 let hostedVersion = HOSTED ? Number(HOSTED.version) || 0 : 0;
+// Declared up here because replaceArtifactFrame, which resets them, can run during startup.
+let hostedEditing = false;
+let hostedUnsaved = false;
+let hostedNoteText = null;
 const filePath = String(sessionData.file || "");
 const queueStorageKey = "lavish-axi:queued:" + key;
 const terminalStorageKey = "lavish-axi:terminal:" + key;
@@ -3295,6 +3299,7 @@ function scheduleArtifactLoadRecovery() {
 // again, and only the recovery timer's own retries spend it down. A page that carried an
 // exhausted counter forward would have no retries left at all for the next outage.
 async function replaceArtifactFrame({ recoveryRetry = false } = {}) {
+  if (HOSTED) clearHostedHold();
   cancelArtifactLoadRecovery();
   if (!recoveryRetry) artifactLoadRecoveryAttempt = 0;
   clearTimeout(artifactSilenceTimer);
@@ -4170,6 +4175,7 @@ window.addEventListener("message", (event) => {
   if (msg.type === "lavish:revisions") applyRevisionMessage(msg);
   if (msg.type === "lavish:toggleAnnotationMode") toggleAnnotationMode();
   if (msg.type === "slidewright:deckEdit") relayDeckEdit(msg);
+  if (msg.type === "slidewright:editing" && HOSTED) hostedEditingChanged(msg.on === true, msg.saved !== false);
 });
 
 // slidewright: the Edit page's instant edits (slides/src/edit-routes.js). The artifact cannot reach
@@ -4613,6 +4619,54 @@ async function pollHosted() {
   if (again) setTimeout(pollHosted, document.hidden ? HOSTED_POLL_MS * 4 : HOSTED_POLL_MS);
 }
 
+// slidewright: a person typing in Edit text keeps their words only inside the frame until Done
+// editing, so a new version from someone else does not reload the page under them. The page says
+// so, and catches up when the save is answered; if the save was refused (the slide changed), the
+// frame stays as it is, with their words, until they press Refresh.
+function hostedNoteEl() {
+  return document.getElementById("hostedNote");
+}
+
+function holdHostedReload() {
+  const note = hostedNoteEl();
+  if (!note) return;
+  if (hostedNoteText === null) hostedNoteText = note.textContent;
+  note.textContent = hostedUnsaved
+    ? "The deck changed, and your text edit was not saved. "
+    : "Someone changed the deck. This page refreshes when you press Done editing. ";
+  if (hostedUnsaved) {
+    const refresh = document.createElement("button");
+    refresh.type = "button";
+    refresh.className = "handoff-takeover";
+    refresh.textContent = "Refresh and drop my edit";
+    refresh.addEventListener("click", () => {
+      clearHostedHold();
+      followHostedNow();
+    });
+    note.append(refresh);
+  }
+}
+
+function clearHostedHold() {
+  hostedEditing = false;
+  hostedUnsaved = false;
+  const note = hostedNoteEl();
+  if (note && hostedNoteText !== null) note.textContent = hostedNoteText;
+  hostedNoteText = null;
+}
+
+/** The frame reports that Edit text began or ended, and whether the end's save was kept. */
+function hostedEditingChanged(on, saved) {
+  hostedEditing = on;
+  if (on) return;
+  hostedUnsaved = !saved;
+  if (!saved) holdHostedReload();
+  if (saved) {
+    clearHostedHold();
+    followHostedNow();
+  }
+}
+
 // One look at the deck's state, outside the timer, for the moment this person's own change landed.
 function followHostedNow() {
   followHosted().catch(() => {});
@@ -4636,8 +4690,12 @@ async function followHosted() {
       }
       const version = Number(state.version);
       if (Number.isSafeInteger(version) && version !== hostedVersion) {
-        hostedVersion = version;
-        resetFrame();
+        if (hostedEditing || hostedUnsaved) {
+          holdHostedReload();
+        } else {
+          hostedVersion = version;
+          resetFrame();
+        }
       }
       const revision = parseChatRevision(state.chat_revision);
       if (revision !== null && revision !== chatRevision) syncChat(state.chat || [], revision);
