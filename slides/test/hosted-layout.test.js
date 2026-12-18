@@ -18,6 +18,7 @@ import * as cheerio from "cheerio";
 import { createDeckStore, memoryFiles } from "../src/hosted/deck-store.js";
 import { applyOpsProducer, lintHostedDeck, touchedBy } from "../src/hosted/edits.js";
 import { callerFromHeaders, createHostedServer } from "../src/hosted/server.js";
+import { loadAsReviewCopy } from "./hosted-review-copy.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const SAMPLE = readFileSync(path.join(root, "examples/cleaner-air/deck.html"), "utf8");
@@ -373,8 +374,9 @@ test("an editor's fix request stays on check_deck after an unrelated new version
 test("a review copy refuses fix requests and its page offers none, while measuring and dismissing still work", async () => {
   const files = memoryFiles();
   clock = 0;
-  const store = createDeckStore(files, { now: tick });
-  await store.publish({ caller: OWNER, id: ID, files: deckFiles, grants: GRANTS, note: "First" });
+  const published = createDeckStore(files, { now: tick });
+  await published.publish({ caller: OWNER, id: ID, files: deckFiles, grants: GRANTS, note: "First" });
+  const store = await loadAsReviewCopy(files, ID, { now: tick });
   const { handle } = createHostedServer({
     store,
     identify: (headers) => callerFromHeaders(headers, ["x-forwarded-email"]),

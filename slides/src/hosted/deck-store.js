@@ -916,9 +916,9 @@ export function createDeckStore(files, { now = () => new Date(), maxEvents = COM
         // Only check_deck reads a request, and it works only on a deck the app holds the source of.
         if (entry.meta.source !== "hosted") {
           throw new AxiError(
-            "This deck's source is its owner's local folder, so no agent here can act on a fix request",
+            "This deck is a review copy: no agent here can act on a fix request until the app holds the deck",
             "VALIDATION_ERROR",
-            ["The owner can make the app its source with `deck hosted adopt`"],
+            [REVIEW_COPY_HINT],
           );
         }
         const at = now().toISOString();

@@ -167,7 +167,7 @@ test("the Edit page is the local chrome, with the deck's comments drawn and no w
       version: 1,
       canResolve: true,
       people: [OWNER.principal, EDITOR.principal, VIEWER.principal],
-      canQueueFixes: false, // the fixture deck is a review copy, so nothing could read a fix request
+      canQueueFixes: true,
       stateUrl: `/api/${DECK}/state`,
       // The app holds the deck and this person can edit it: their page sends toolbar changes here.
       toolbarUrl: `/api/decks/${DECK}/toolbar`,
