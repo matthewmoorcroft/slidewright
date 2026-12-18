@@ -7,6 +7,7 @@ import * as cheerio from "cheerio";
 import {
   DECK_HTML,
   deckHtmlFor,
+  isHostedDeck,
   readDeckConfig,
   resolveDeckDesign,
   themeTopUpFields,
@@ -83,10 +84,12 @@ export function speakerNotesFor($, slideEl) {
  * so an editor's build takes the deck's motion setting as `motion` and each slide's hash in
  * `slideHashes` (slide id to hash): the toolbar sends the hash of a slide as the page showed it
  * with the change, so a slide that changed since is refused.
+ * The local page of a folder the app holds is built view-only too, so the folder is never edited.
  * @param {string} html
  * @param {{ deckDir?: string, viewOnly?: boolean, motion?: ReturnType<typeof normalizeMotion>, slideHashes?: Map<string, string> }} [options]
  */
 export function buildReviewHtml(html, { deckDir, viewOnly = false, motion, slideHashes } = {}) {
+  viewOnly ||= Boolean(deckDir) && isHostedDeck(/** @type {string} */ (deckDir));
   const $ = cheerio.load(html);
 
   // Inject the style block once, before the first .slide (or into <head> if present).

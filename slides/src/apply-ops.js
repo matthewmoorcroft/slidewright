@@ -19,7 +19,7 @@ import * as cheerio from "cheerio";
 import { isBlank, ownScripts, precedingStyles } from "./apply.js";
 import { parseArgs } from "./args.js";
 import { syncChartScript } from "./charts.js";
-import { DECK_FILE, DECK_HTML, deckDirFor } from "./deck-config.js";
+import { DECK_FILE, DECK_HTML, deckDirFor, isHostedDeck } from "./deck-config.js";
 import { editDeckJson } from "./rules-commands.js";
 import { DECK_COMMAND } from "./identity.js";
 import { PLAY_MODES } from "./motion.js";
@@ -607,6 +607,15 @@ function writeJsonAtomic(file, value) {
   renameSync(temp, file);
 }
 
+/** A folder the app holds is a copy of its deck: a local edit would be lost at the next `hosted pull`. */
+export function refuseHostedFolder(deckDir) {
+  if (!isHostedDeck(deckDir)) return;
+  throw new AxiError(
+    "This deck is held by the app, so the folder is not its source: change it with the app's tools, then run `hosted pull`",
+    "VALIDATION_ERROR",
+  );
+}
+
 /**
  * Apply direct-edit items to a deck and write the result: a split deck writes back only the slide
  * files that changed (a move or delete is a deck.json order change), retrying from a fresh read
@@ -619,6 +628,7 @@ function writeJsonAtomic(file, value) {
  *   command read it with ids stamped in memory, so those ids are written with the edit or not at all
  */
 export function commitDirectEdits(deckDir, allItems, { dryRun = false, html: base } = {}) {
+  refuseHostedFolder(deckDir);
   const deckPath = path.join(deckDir, DECK_HTML);
   const split = isSplitDeck(deckDir);
   // The deck's own switch goes to deck.json; everything else edits slides.

@@ -589,6 +589,57 @@ export async function runDurablePoll({
   }
 }
 
+/**
+ * The notes typed on the local Edit page of a deck the app holds, as a function for the hosted
+ * poll: it returns the next round of them, or null when none is queued. It only looks: the child
+ * poll never starts or replaces a local server, and any failure counts as no notes. `ack` marks
+ * the round the agent already read as handled on its first call.
+ * @param {string} deckDir
+ * @param {{ ack?: boolean, spawnPoll?: typeof defaultSpawnPoll }} options
+ */
+export function localNotesOf(deckDir, { ack = false, spawnPoll = defaultSpawnPoll } = {}) {
+  let acknowledge = ack;
+  return async () => {
+    if (!existsSync(reviewPathFor(path.join(deckDir, DECK_HTML)))) return null;
+    let round;
+    try {
+      round = await runDurablePoll({
+        deckDir,
+        timeoutMs: "0",
+        ack: acknowledge,
+        spawnPoll: (args, fd) => spawnPoll([...args, "--no-start"], fd),
+        // Throwing ends the durable poll's retry loop at its first failure, which would otherwise
+        // back off for minutes before giving up.
+        sleep: async () => {
+          throw new Error("no local notes");
+        },
+        log: () => {},
+      });
+    } catch {
+      return null;
+    }
+    acknowledge = false;
+    return round.status === "feedback" ? hostedNotesOf(round) : null;
+  };
+}
+
+/**
+ * A local round as the hosted poll hands it over: what was typed, without the local round's own
+ * instructions, which point at the local folder and at replies a hosted deck refuses.
+ */
+function hostedNotesOf(round) {
+  return {
+    round: round.round,
+    redelivered: round.redelivered,
+    complete: round.complete,
+    prompts: round.prompts,
+    ...(round.direct_edits
+      ? { direct_edits: { count: round.direct_edits.count, by_slide: round.direct_edits.by_slide } }
+      : {}),
+    ...(round.artifact_failures ? { artifact_failures: round.artifact_failures } : {}),
+  };
+}
+
 export async function runPoll(args) {
   const { positional, flags, switches } = parseArgs(args, {
     values: ["owner", "agent-reply", "agent-reply-file", "timeout-ms"],
@@ -607,15 +658,35 @@ export async function runPoll(args) {
   }
   const target = positional[0] ?? ".";
   const deckDir = deckDirFor(target);
-  // A deck the app holds takes its comments from the app, not from a local review window.
+  // A deck the app holds takes its comments from the app, and also hands over the notes typed on
+  // its local Edit page, which stay with this agent.
   if (readDeckConfig(deckDir).config.hosted) {
-    if (agentReply || agentReplyFile || switches.ack) {
+    if (agentReply || agentReplyFile) {
       throw new AxiError(
         "A hosted deck has no round to reply to: answer a comment with the app's reply and resolve_comment tools",
         "VALIDATION_ERROR",
       );
     }
-    return (await import("./hosted/publish.js")).runHostedPoll(deckDir, { ...flags, all: switches.all });
+    const localNotes = localNotesOf(deckDir, { ack: Boolean(switches.ack) });
+    if (switches.ack) {
+      // The pass that acknowledges can capture a newer round; it is handed over, never dropped.
+      const notes = await localNotes();
+      return {
+        deck: deckDir,
+        status: notes ? "comments" : "acknowledged",
+        ...(notes
+          ? {
+              local_notes: notes,
+              next_step: `local_notes arrived while acknowledging. They went only to you, never to the app: make the changes they ask for through the app's apply_ops or write_slide, then run \`${DECK_COMMAND} poll ${deckDir} --ack\` again.`,
+            }
+          : {}),
+      };
+    }
+    return (await import("./hosted/publish.js")).runHostedPoll(
+      deckDir,
+      { ...flags, all: switches.all },
+      { localNotes },
+    );
   }
   return runDurablePoll({
     deckDir,

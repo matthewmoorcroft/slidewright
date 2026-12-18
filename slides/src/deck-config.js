@@ -181,6 +181,19 @@ export function normalizeDeckConfig(raw, file) {
 }
 
 /**
+ * Whether the hosting app holds this folder's deck (deck.json has `hosted`), so the folder is a
+ * copy of it and not the source. A deck.json that does not read is not hosted.
+ * @param {string} deckDir
+ */
+export function isHostedDeck(deckDir) {
+  try {
+    return Boolean(readDeckConfig(deckDir).config.hosted);
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Read `<deckDir>/deck.json`. A missing file is a valid deck with every default.
  * @param {string} deckDir
  */

@@ -14,7 +14,7 @@ import path from "node:path";
 import { AxiError } from "axi-sdk-js";
 import * as cheerio from "cheerio";
 
-import { commitDirectEdits, describeDirectEdit, isInstantEdit } from "./apply-ops.js";
+import { commitDirectEdits, describeDirectEdit, isInstantEdit, refuseHostedFolder } from "./apply-ops.js";
 import { DECK_HTML } from "./deck-config.js";
 import { pendingRound } from "./poll.js";
 import { assembleSplitDeck, isSplitDeck, readSplitSource } from "./slide-files.js";
@@ -129,6 +129,7 @@ export function lastInstantEdit(deckDir) {
  * @param {string} snapshotId
  */
 export function undoInstantEdit(deckDir, snapshotId) {
+  refuseHostedFolder(deckDir);
   refuseDuringRound(deckDir);
   const last = lastInstantEdit(deckDir);
   if (!last || last.snapshot !== snapshotId) {

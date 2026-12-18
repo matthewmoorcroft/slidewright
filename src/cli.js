@@ -514,7 +514,9 @@ async function pollCommand(args) {
   const takeover = args.includes("--takeover");
   const agentReply = await resolveAgentReply(args);
   const absolute = await canonicalFile(file);
-  const baseUrl = await ensureServer();
+  // slidewright: `--no-start` is internal, for the hosted deck poll's look for local notes: it never
+  // starts, replaces or stops a server.
+  const baseUrl = args.includes("--no-start") ? await runningServerOnly() : await ensureServer();
   const timeoutMs = flagValue(args, "--timeout-ms");
   const query = new URLSearchParams({ file: absolute });
   if (timeoutMs) query.set("timeoutMs", timeoutMs);
@@ -1935,6 +1937,14 @@ function hostsToServe(requiredHosts, duplicates) {
 async function probeHealth(baseUrl, { reconcileNetwork, timeoutMs }) {
   const health = await fetchHealth(baseUrl, { reconcileNetwork, timeoutMs });
   return health && typeof health === "object" ? health : null;
+}
+
+async function runningServerOnly() {
+  const { baseUrl, health, foreign } = await findRunningServer(defaultPort());
+  if (foreign || health?.app !== SERVER_APP_ID || shouldRestartServer(VERSION, health)) {
+    throw new AxiError(`No ${APP_NAME} server of this version is running`, "NOT_FOUND");
+  }
+  return baseUrl;
 }
 
 // `reloadKey` names the session this invocation is about to open. A version-driven replacement
