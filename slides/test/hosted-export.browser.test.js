@@ -4,7 +4,7 @@
 // person exports it from the hosted Edit page's Export menu in a real browser. Opt-in, like the other browser suites:
 //   LAVISH_AXI_BROWSER_E2E=1 node --test slides/test/hosted-export.browser.test.js
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { createServer as createTcpServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -24,9 +24,9 @@ import { readZip } from "../src/zip.js";
 const runBrowserE2e = process.env.LAVISH_AXI_BROWSER_E2E === "1";
 const VIEWER = { principal: "viewer@example.com" };
 
-const SLIDES = `<div class="slide" id="slide-1"><h1>Build</h1><ul><li data-step="1">One</li><li data-step="2">Two</li></ul></div>
-<div class="slide" id="slide-2"><h1>Plain</h1><p style="margin:0 96px">Second slide</p></div>
-<div class="slide" id="slide-3" data-skip><h1>Backup</h1></div>`;
+const SLIDES = `<div class="slide" id="slide-1" data-slide-id="s1"><h1>Build</h1><ul><li data-step="1">One</li><li data-step="2">Two</li></ul></div>
+<div class="slide" id="slide-2" data-slide-id="s2"><h1>Plain</h1><p style="margin:0 96px">Second slide</p></div>
+<div class="slide" id="slide-3" data-slide-id="s3" data-skip><h1>Backup</h1></div>`;
 
 async function publishedServer(t, { allowedOrigin = "", slides = SLIDES, headExtra = "" } = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), "hosted-export-browser-"));
@@ -44,7 +44,11 @@ async function publishedServer(t, { allowedOrigin = "", slides = SLIDES, headExt
   t.after(() => exporter.dispose());
   const server = createHostedServer({
     store,
-    identify: (headers) => callerFromHeaders(headers, ["x-forwarded-email"]),
+    // Stands in for the hosting proxy, which names the signed-in person on every request. Chrome
+    // sends a page's extra headers on its fetches but not on a download it starts, so the browser
+    // tests cannot rely on them for the panel's automatic download.
+    identify: (headers) =>
+      callerFromHeaders({ "x-forwarded-email": VIEWER.principal, ...headers }, ["x-forwarded-email"]),
     allowedOrigins: allowedOrigin ? [allowedOrigin] : [],
     serverInfo: { name: "test", version: "0" },
     exporter,
@@ -72,7 +76,38 @@ async function publishedServer(t, { allowedOrigin = "", slides = SLIDES, headExt
     }
     throw new Error("the export never finished");
   }
-  return { exportFile, call, server };
+  return { exportFile, call, server, dir };
+}
+
+/**
+ * A browser whose downloads land in the test's own folder. A finished export in the panel
+ * downloads its file: without this Chrome saves it in the user's Downloads folder, and closing
+ * Chrome while that download is still writing never returns, so the test hangs in teardown.
+ * @param {string} dir
+ */
+async function browserWithDownloads(dir) {
+  const browser = await launchBrowser();
+  const downloadDir = path.join(dir, "downloads");
+  mkdirSync(downloadDir);
+  const cdp = await browser.target().createCDPSession();
+  /** @type {string[]} */
+  const downloaded = [];
+  /** @type {Array<() => void>} */
+  const waiting = [];
+  const names = new Map();
+  cdp.on("Browser.downloadWillBegin", (event) => names.set(event.guid, event.suggestedFilename));
+  cdp.on("Browser.downloadProgress", (event) => {
+    if (event.state !== "completed") return;
+    downloaded.push(names.get(event.guid));
+    for (const wake of waiting.splice(0)) wake();
+  });
+  await cdp.send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: downloadDir, eventsEnabled: true });
+  /** Resolves once `count` downloads have finished writing. */
+  const downloads = async (count) => {
+    while (downloaded.length < count) await new Promise((resolve) => waiting.push(() => resolve(undefined)));
+    return downloaded.slice(0, count);
+  };
+  return { browser, downloads, downloaded };
 }
 
 function pdfText(bytes) {
@@ -135,9 +170,9 @@ test(
   { skip: !runBrowserE2e, timeout: 180_000 },
   async (t) => {
     const port = 21_000 + (process.pid % 20_000);
-    const { server } = await publishedServer(t, { allowedOrigin: `http://127.0.0.1:${port}` });
+    const { server, dir } = await publishedServer(t, { allowedOrigin: `http://127.0.0.1:${port}` });
     const listening = await server.listen({ port });
-    const browser = await launchBrowser();
+    const { browser, downloads } = await browserWithDownloads(dir);
     t.after(async () => {
       await browser.close();
       listening.close();
@@ -182,6 +217,7 @@ test(
     assert.equal(head.status, 200);
     assert.equal(head.type, "application/pdf");
     assert.ok(head.bytes > 1000);
+    assert.deepEqual(await downloads(1), ["Hosted export deck.pdf"], "the export downloads its file");
   },
 );
 
@@ -253,8 +289,8 @@ document.addEventListener("DOMContentLoaded", () => {
   worker.onerror = () => {};
 });
 </script>`;
-    const slides = `<div class="slide" id="slide-1"><h1>Start</h1></div>
-<div class="slide" id="slide-2"><h1>Probe</h1><p style="margin:0 96px">not run</p></div>`;
+    const slides = `<div class="slide" id="slide-1" data-slide-id="s1"><h1>Start</h1></div>
+<div class="slide" id="slide-2" data-slide-id="s2"><h1>Probe</h1><p style="margin:0 96px">not run</p></div>`;
     const { exportFile } = await publishedServer(t, { slides, headExtra: script });
     const { bytes } = await exportFile({ format: "pptx", still: true });
     const text = new Map(readZip(bytes).map((entry) => [entry.name, entry.data.toString("utf8")])).get(
@@ -274,9 +310,9 @@ test(
   { skip: !runBrowserE2e, timeout: 180_000 },
   async (t) => {
     const port = 23_000 + (process.pid % 20_000);
-    const { server } = await publishedServer(t, { allowedOrigin: `http://127.0.0.1:${port}` });
+    const { server, dir } = await publishedServer(t, { allowedOrigin: `http://127.0.0.1:${port}` });
     const listening = await server.listen({ port });
-    const browser = await launchBrowser();
+    const { browser, downloaded } = await browserWithDownloads(dir);
     t.after(async () => {
       await browser.close();
       listening.close();
@@ -307,5 +343,6 @@ test(
     const text = await page.$eval("[data-export-panel] .dx-result", (node) => node.textContent ?? "");
     assert.match(text, /No such export/);
     assert.doesNotMatch(text, /Export failed \(404\)/);
+    assert.deepEqual(downloaded, [], "a failed export downloads nothing");
   },
 );
