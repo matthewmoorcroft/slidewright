@@ -151,6 +151,42 @@ test(
     );
     assert.equal(await viewer.$eval("#chatLog .hosted-reply-form textarea", (area) => area.value), "");
 
+    // An agent takes the comment up over MCP: the page names whose agent has it, and the comment is
+    // still unresolved, so the editor is offered Resolve, not Reopen.
+    await store.claimComment({
+      caller: { principal: "editor@example.com" },
+      deck: DECK,
+      comment_id: comment.comment_id,
+      agent: "Claude Code",
+    });
+    await editor.bringToFront();
+    const claimedText = await until(
+      () =>
+        editor
+          .$eval("#chatLog .hosted-thread", (node) =>
+            node.textContent.includes("Taken up by") ? node.textContent : "",
+          )
+          .catch(() => ""),
+      12_000,
+    );
+    assert.match(claimedText, /Taken up by editor@example\.com's agent \(Claude Code\)/);
+    assert.equal(await editor.$eval("#chatLog .hosted-status", (node) => node.textContent), "claimed");
+    const claimedActions = await editor.$$eval("#chatLog .hosted-action", (nodes) => nodes.map((n) => n.textContent));
+    assert.ok(claimedActions.includes("Resolve") && !claimedActions.includes("Reopen"), claimedActions.join(", "));
+    // The viewer sees the claim too. Its page sat in a background tab, which polls a quarter as
+    // often, so it comes to the front and is given that longer wait once.
+    await viewer.bringToFront();
+    assert.ok(
+      await until(
+        () =>
+          viewer
+            .$eval("#chatLog .hosted-thread", (node) => node.textContent.includes("Taken up by"))
+            .catch(() => false),
+        30_000,
+      ),
+      "the viewer's page shows whose agent took the comment up",
+    );
+
     await editor.evaluate(() => {
       for (const button of document.querySelectorAll("#chatLog .hosted-action")) {
         if (button.textContent === "Resolve") /** @type {HTMLElement} */ (button).click();
@@ -158,12 +194,13 @@ test(
     });
     await until(() => store.listComments(OWNER, { deck: DECK, status: "all" }).comments[0].status === "resolved");
     // The viewer's open page picks the resolution up without a reload. A page in a background tab
-    // polls a quarter as often, so the viewer comes to the front first.
+    // polls a quarter as often, and a poll it scheduled there still runs late, so the viewer comes
+    // to the front first and gets that longer wait.
     await viewer.bringToFront();
     assert.ok(
       await until(
         () => viewer.$eval("#chatLog .hosted-status", (node) => node.textContent === "resolved").catch(() => false),
-        12_000,
+        30_000,
       ),
     );
 

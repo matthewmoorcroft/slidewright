@@ -917,11 +917,21 @@ function hostedThreadHtml(entry) {
       (thread.resolution.note ? ": " + escapeHtml(thread.resolution.note) : "") +
       "</div>"
     : "";
+  // A claimed comment is still unresolved: an agent is working on it, and a person may resolve it.
+  const claim =
+    thread.status === "claimed" && thread.claim
+      ? '<div class="hosted-note">Taken up by ' +
+        escapeHtml(thread.claim.signed) +
+        " " +
+        hostedTimeHtml(thread.claim.at) +
+        "</div>"
+      : "";
+  const resolved = thread.status === "resolved";
   const toggle = HOSTED.canResolve
     ? '<button class="hosted-action" type="button" data-hosted-act="' +
-      (thread.status === "open" ? "resolve" : "reopen") +
+      (resolved ? "reopen" : "resolve") +
       '">' +
-      (thread.status === "open" ? "Resolve" : "Reopen") +
+      (resolved ? "Reopen" : "Resolve") +
       "</button>"
     : "";
   return (
@@ -940,6 +950,7 @@ function hostedThreadHtml(entry) {
     anchorHtml(entry.anchor) +
     userBubbleTextHtml(entry, entry.text) +
     replies +
+    claim +
     resolution +
     '<div class="hosted-actions"><button class="hosted-action" type="button" data-hosted-act="reply-open">Reply</button>' +
     toggle +

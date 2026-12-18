@@ -42,7 +42,7 @@ export function reviewDocument(html, deckId, version, token) {
 
 /**
  * The comment threads as the chrome's transcript: one entry per comment, oldest first, each with
- * the thread's replies, its resolution and where its slide stands now. The revision rises with
+ * the thread's replies, its resolution, whose agent has claimed it and where its slide stands now. The revision rises with
  * every comment event and every version, so the page redraws exactly when something changed.
  * @param {{ threads: any[], version: number, records: number, you: string, canResolve: boolean }} view
  */
@@ -66,6 +66,7 @@ export function chatState({ threads, version, records, you, canResolve }) {
         anchor_state: thread.anchor.state,
         replies: thread.replies,
         resolution: thread.resolution,
+        claim: thread.claim ? { signed: thread.claim.signed, at: thread.claim.at } : null,
       },
     };
     if (thread.client_id) entry.prompt_id = thread.client_id;
