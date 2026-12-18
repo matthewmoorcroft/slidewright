@@ -48,6 +48,7 @@ import {
   editPage,
   reviewDocument,
 } from "./review-page.js";
+import { applyToolbarEdits, toolbarState, undoToolbarEdit } from "./toolbar.js";
 import { PUBLISH_LIMITS, assertDeckFilePath, heldFields, notFound } from "./deck-store.js";
 
 // Base64 grows a body by a third; leave room for the JSON around the files.
@@ -269,7 +270,21 @@ export function createHostedServer({
     return true;
   }
 
+  /**
+   * The toolbar's routes change the deck a person is looking at, so they take only a request the
+   * app's own page made: a browser's Origin names this app, and Sec-Fetch-Site, when sent, says
+   * same-origin. Unlike the general guard, a request that names no origin at all is refused too;
+   * agents change a deck through MCP, which asks for no page.
+   */
+  function isOwnPage(headers) {
+    if (!headers.origin || !isAllowedOrigin(headers.origin)) return false;
+    return !headers["sec-fetch-site"] || headers["sec-fetch-site"] === "same-origin";
+  }
+
   const assets = createAssets({ assetsDir });
+
+  /** Whether the Edit page shows this person the slide toolbar: they can edit a deck the app holds. */
+  const canEditToolbar = (caller, meta) => meta.source === "hosted" && can(caller, meta, "publish");
 
   /** The deck as the Edit page needs it: the store's readable view, the threads and the page's state. */
   function reviewState(caller, id) {
@@ -413,6 +428,7 @@ export function createHostedServer({
           access,
           canResolve,
           history: can(caller, view.meta, "publish") && view.meta.source === "hosted",
+          canEdit: canEditToolbar(caller, view.meta),
           chat: state,
           people: store.people(caller, id),
           exports: Boolean(exporter),
@@ -432,7 +448,13 @@ export function createHostedServer({
         : artifactTokenFor(version);
       const asked = search.has("artifact_revision") ? Number(search.get("artifact_revision")) : Number.NaN;
       const revision = Number.isSafeInteger(asked) && asked >= 0 ? asked : version;
-      return page(200, reviewDocument(view.html, id, revision, token), REVIEW_FRAME_POLICY);
+      const editable = canEditToolbar(caller, view.meta);
+      const deckConfig = editable ? await store.readFile(caller, id, "deck.json").catch(() => null) : null;
+      return page(
+        200,
+        reviewDocument(view.html, id, revision, token, { editable, deckConfig, slides: view.slides }),
+        REVIEW_FRAME_POLICY,
+      );
     }
 
     const slide = /^slides\/(\d{1,5})$/.exec(rest);
@@ -808,6 +830,22 @@ export function createHostedServer({
           return json(200, await store.waitForOpenComments(caller, { deck: deckId, timeoutMs: wait * 1000, all }));
         }
         return json(200, store.listComments(caller, { deck: deckId, status, all }));
+      }
+
+      const toolbar = /^\/api\/decks\/([^/]+)\/toolbar(?:\/(edits|undo))?$/.exec(pathname);
+      if (toolbar) {
+        const deckId = decodeURIComponent(toolbar[1]);
+        if (!toolbar[2] && method === "GET") return json(200, toolbarState(store, caller, deckId));
+        if (toolbar[2] && method === "POST") {
+          if (!isOwnPage(headers)) throw new AxiError("The toolbar answers only the app's own page", "FORBIDDEN");
+          const request = parseJson(body);
+          return json(
+            200,
+            toolbar[2] === "edits"
+              ? await applyToolbarEdits(store, caller, deckId, request)
+              : await undoToolbarEdit(store, caller, deckId, request),
+          );
+        }
       }
 
       const access = /^\/api\/decks\/([^/]+)\/access$/.exec(pathname);

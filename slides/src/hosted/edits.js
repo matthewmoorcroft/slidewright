@@ -68,7 +68,11 @@ function summarize(applied) {
   const slides = [...new Set(applied.filter((entry) => entry.type !== "deck-op").map((entry) => entry.slide_now))]
     .filter(Boolean)
     .sort((a, b) => a - b);
-  return `${applied.length} changes on ${slides.length ? `slide${slides.length === 1 ? "" : "s"} ${slides.join(", ")}` : "the deck"}`;
+  const where = [
+    ...(slides.length ? [`slide${slides.length === 1 ? "" : "s"} ${slides.join(", ")}`] : []),
+    ...(applied.some((entry) => entry.type === "deck-op") ? ["the deck"] : []),
+  ];
+  return `${applied.length} changes on ${where.join(" and ")}`;
 }
 
 /**

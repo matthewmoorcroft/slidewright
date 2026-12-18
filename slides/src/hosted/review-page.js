@@ -1,8 +1,8 @@
 // The hosted deck's Edit page: the same review chrome and review build the local app serves for a
 // deck on disk (src/server.js `createChromeHtml`, slides/src/review.js `buildReviewHtml`), built
-// from a deck in the hosting app's store. It views, comments and presents; it changes nothing, so
-// the build leaves out the local page's instant edits (text, move, skip, motion), and a hosted
-// deck changes only through the MCP tools.
+// from a deck in the hosting app's store. Everyone who can open the deck views, comments and
+// presents. Someone with CAN_EDIT also gets the local page's slide toolbar and text editing: each
+// change is one version for everyone (toolbar.js). A viewer's build leaves them out.
 //
 // Pure: the server decides who may see what and passes it in, so everything here is a function of
 // what it is given. The comment store is the one source: the Conversation panel is that store's
@@ -13,6 +13,7 @@ import { chatEntryForPrompt } from "../../../src/chat-messages.js";
 import { injectLavishSdk } from "../../../src/html-transform.js";
 import { createChromeHtml, extractArtifactHead } from "../../../src/server.js";
 import { APP_NAME } from "../identity.js";
+import { normalizeMotion } from "../motion.js";
 import { buildReviewHtml } from "../review.js";
 
 /** At most this many notes in one send; more than a person writes between two sends. */
@@ -28,9 +29,23 @@ export const artifactTokenFor = (version, sequence = 0) => `h${version}-${sequen
  * @param {string} deckId
  * @param {number} version
  * @param {string} token
+ * @param {{ editable?: boolean, deckConfig?: Buffer | null, slides?: Array<{ slide_id: string, hash: string }> }} [options]
+ *   `editable` adds the slide toolbar, with each slide's hash (from `slides`, the store's read of the deck)
+ *   for the toolbar to send back; `deckConfig` is the deck's deck.json
  */
-export function reviewDocument(html, deckId, version, token) {
-  const review = buildReviewHtml(html, { viewOnly: true });
+export function reviewDocument(
+  html,
+  deckId,
+  version,
+  token,
+  { editable = false, deckConfig = null, slides = [] } = {},
+) {
+  const review = editable
+    ? buildReviewHtml(html, {
+        motion: motionOf(deckConfig),
+        slideHashes: new Map(slides.map((slide) => [slide.slide_id, slide.hash])),
+      })
+    : buildReviewHtml(html, { viewOnly: true });
   // The deck's relative files (theme, images, fonts) resolve against this document's own address,
   // `/deck/<id>/artifact/`, which serves them; a base tag or an SDK tag the deck carried would
   // point somewhere else or run the SDK twice.
@@ -38,6 +53,15 @@ export function reviewDocument(html, deckId, version, token) {
     .replace(/<base\b[^>]*>/gi, "")
     .replace(/<script\b[^>]*\bsrc="\/sdk\.js[^"]*"[^>]*><\/script>/gi, "");
   return injectLavishSdk(own, deckId, version, token);
+}
+
+/** The motion setting of a deck's deck.json; one that is missing or does not read has the defaults. */
+function motionOf(deckConfig) {
+  try {
+    return normalizeMotion(deckConfig ? JSON.parse(deckConfig.toString("utf8"))?.motion : undefined, "deck.json");
+  } catch {
+    return normalizeMotion(undefined, "deck.json");
+  }
 }
 
 /**
@@ -132,9 +156,11 @@ export function commentFromPrompt(prompt) {
  * follows the deck through its state route.
  * `exports` shows the Export menu, which the page asks the app for (PDF, PowerPoint and GIF).
  * @param {{ deck: { id: string, title: string }, html: string, version: number, you: string,
- *   access: string, canResolve: boolean, history: boolean, chat: ReturnType<typeof chatState>,
- *   people?: string[], exports?: boolean }} view
+ *   access: string, canResolve: boolean, canEdit?: boolean, history: boolean,
+ *   chat: ReturnType<typeof chatState>, people?: string[], exports?: boolean }} view
  *   `history` is whether the top bar's History item opens the deck's History page for this person.
+ *   `canEdit` is set for a hosted deck whose caller has CAN_EDIT: its page then sends toolbar
+ *   changes to the app.
  */
 export function editPage({
   deck,
@@ -143,6 +169,7 @@ export function editPage({
   you,
   access,
   canResolve,
+  canEdit = false,
   history,
   chat,
   people = [],
@@ -168,6 +195,7 @@ export function editPage({
         people,
         exports,
         stateUrl: `/api/${encodeURIComponent(deck.id)}/state`,
+        toolbarUrl: canEdit ? `/api/decks/${encodeURIComponent(deck.id)}/toolbar` : "",
       },
     },
   );

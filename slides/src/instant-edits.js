@@ -14,24 +14,15 @@ import path from "node:path";
 import { AxiError } from "axi-sdk-js";
 import * as cheerio from "cheerio";
 
-import { commitDirectEdits, describeDirectEdit } from "./apply-ops.js";
+import { commitDirectEdits, describeDirectEdit, isInstantEdit } from "./apply-ops.js";
 import { DECK_HTML } from "./deck-config.js";
 import { pendingRound } from "./poll.js";
 import { assembleSplitDeck, isSplitDeck, readSplitSource } from "./slide-files.js";
 import { SLIDE_ID_ATTR } from "./slide-ids.js";
 import { listSnapshots, restoreSnapshot, takeSnapshot } from "./snapshots.js";
 
-const INSTANT_SLIDE_OPS = new Set(["delete", "duplicate", "move", "skip", "play", "keep-variant"]);
 // The most items one change may carry: a text-editing session with every text on a long deck.
 const MAX_ITEMS = 500;
-
-/** Whether a direct edit is one the Edit page applies at once. */
-export function isInstantEdit(target) {
-  if (!target || typeof target !== "object") return false;
-  if (target.type === "slide-op") return INSTANT_SLIDE_OPS.has(target.op);
-  if (target.type === "slide-text-edit") return true;
-  return target.type === "deck-op" && target.op === "motion";
-}
 
 function refuseDuringRound(deckDir) {
   const round = pendingRound(deckDir);
