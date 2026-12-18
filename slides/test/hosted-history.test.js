@@ -262,6 +262,7 @@ test("the Edit page's History item opens this page for people who can edit and i
   const viewer = await navItem(VIEWER);
   assert.equal(viewer.attr("href"), undefined);
   assert.equal(viewer.attr("aria-disabled"), "true");
+  assert.equal(viewer.attr("title"), "History needs edit access to this deck");
 });
 
 test("the History page carries the app's top bar with History current", async () => {
