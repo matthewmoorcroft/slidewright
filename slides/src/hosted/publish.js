@@ -489,19 +489,27 @@ function assertSafeRelative(file) {
 }
 
 const POLL_DEFAULT_MS = 30 * 60 * 1000;
-const POLL_WAIT_SECONDS = 20;
+// Short, because each pass also looks for notes typed on the local Edit page.
+const POLL_WAIT_SECONDS = 5;
 
 /**
  * `deck poll` on a deck in the app: wait until a comment nobody has taken up arrives, and return
  * it. A comment an agent has claimed does not wake it again; `--timeout-ms` ends the wait. Only
  * comments for the caller's own agent wake it, unless `--all`.
+ * Notes typed on the folder's own local Edit page are never sent to the app, so the same poll
+ * also returns them, from `localNotes`, to the agent that owns the folder.
  * @param {string} deckDir
  * @param {{ "timeout-ms"?: string, all?: boolean }} flags
  */
 export async function runHostedPoll(
   deckDir,
   flags,
-  { fetchImpl = fetch, run = spawnSync, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {},
+  {
+    fetchImpl = fetch,
+    run = spawnSync,
+    sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
+    localNotes = async () => null,
+  } = {},
 ) {
   const hosted = hostedOf(deckDir);
   if (!hosted) throw new AxiError("This deck is not hosted", "VALIDATION_ERROR");
@@ -512,17 +520,19 @@ export async function runHostedPoll(
   const deadline = Date.now() + limit;
   const base = `/api/decks/${encodeURIComponent(hosted.id)}/comments?status=open${flags.all ? "&all=1" : ""}`;
   for (;;) {
+    const notes = await localNotes();
     const remaining = Math.max(0, deadline - Date.now());
-    const seconds = Math.min(POLL_WAIT_SECONDS, Math.floor(remaining / 1000));
+    // The app's wait is cut short so a note typed locally is picked up within a few seconds.
+    const seconds = notes ? 0 : Math.min(POLL_WAIT_SECONDS, Math.floor(remaining / 1000));
     const answer = await call(hosted.url, `${base}&wait=${seconds}`, bearer, { fetchImpl });
     const comments = answer.comments ?? [];
-    if (comments.length || remaining === 0) {
+    if (comments.length || notes || remaining === 0) {
       const state = readSync(deckDir);
       return {
         deck: deckDir,
         hosted,
         version: answer.version,
-        status: comments.length ? "comments" : "timeout",
+        status: comments.length || notes ? "comments" : "timeout",
         comments: comments.map((comment) => ({
           comment_id: comment.comment_id,
           slide_id: comment.slide_id,
@@ -534,9 +544,11 @@ export async function runHostedPoll(
           ...(comment.element ? { element: comment.element } : {}),
           flagged: comment.flagged,
         })),
-        ...(comments.length
+        ...(notes ? { local_notes: notes } : {}),
+        ...(comments.length || notes
           ? {
-              next_step: `Take each one up with the app's claim_comment tool (a comment for a colleague's agent, or for a person, shows only with --all)${state && state.version !== answer.version ? `; this folder is at version ${state.version} and the app is at ${answer.version}, so run \`${DECK_COMMAND} hosted pull\`` : ""}; change slides with apply_ops or write_slide; then resolve_comment with a note`,
+              next_step:
+                `${comments.length ? `Take each one up with the app's claim_comment tool (a comment for a colleague's agent, or for a person, shows only with --all)${state && state.version !== answer.version ? `; this folder is at version ${state.version} and the app is at ${answer.version}, so run \`${DECK_COMMAND} hosted pull\`` : ""}; change slides with apply_ops or write_slide; then resolve_comment with a note. ` : ""}${notes ? `local_notes are typed on this folder's own Edit page and went only to you, never to the app: make the changes they ask for through the app's apply_ops or write_slide, then run \`${DECK_COMMAND} poll ${deckDir} --ack\` to mark them handled.` : ""}`.trim(),
             }
           : {}),
       };

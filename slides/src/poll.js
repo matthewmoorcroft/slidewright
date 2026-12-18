@@ -589,6 +589,29 @@ export async function runDurablePoll({
   }
 }
 
+/**
+ * The notes typed on the local Edit page of a deck the app holds, as a function for the hosted
+ * poll: it returns the next round of them, or null when none is queued or the page was never
+ * opened. `ack` marks the round the agent already read as handled on its first call.
+ * @param {string} deckDir
+ * @param {{ ack?: boolean, spawnPoll?: typeof defaultSpawnPoll }} options
+ */
+export function localNotesOf(deckDir, { ack = false, spawnPoll = defaultSpawnPoll } = {}) {
+  let acknowledge = ack;
+  return async () => {
+    if (!existsSync(reviewPathFor(path.join(deckDir, DECK_HTML)))) return null;
+    const round = await runDurablePoll({
+      deckDir,
+      timeoutMs: "0",
+      ack: acknowledge,
+      spawnPoll,
+      log: () => {},
+    });
+    acknowledge = false;
+    return round.status === "feedback" ? round : null;
+  };
+}
+
 export async function runPoll(args) {
   const { positional, flags, switches } = parseArgs(args, {
     values: ["owner", "agent-reply", "agent-reply-file", "timeout-ms"],
@@ -607,15 +630,21 @@ export async function runPoll(args) {
   }
   const target = positional[0] ?? ".";
   const deckDir = deckDirFor(target);
-  // A deck the app holds takes its comments from the app, not from a local review window.
+  // A deck the app holds takes its comments from the app, and also hands over the notes typed on
+  // its local Edit page, which stay with this agent.
   if (readDeckConfig(deckDir).config.hosted) {
-    if (agentReply || agentReplyFile || switches.ack) {
+    if (agentReply || agentReplyFile) {
       throw new AxiError(
         "A hosted deck has no round to reply to: answer a comment with the app's reply and resolve_comment tools",
         "VALIDATION_ERROR",
       );
     }
-    return (await import("./hosted/publish.js")).runHostedPoll(deckDir, { ...flags, all: switches.all });
+    const localNotes = localNotesOf(deckDir, { ack: Boolean(switches.ack) });
+    if (switches.ack) {
+      await localNotes();
+      return { deck: deckDir, status: "acknowledged" };
+    }
+    return (await import("./hosted/publish.js")).runHostedPoll(deckDir, { ...flags, all: switches.all }, { localNotes });
   }
   return runDurablePoll({
     deckDir,

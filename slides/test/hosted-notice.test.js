@@ -2,16 +2,20 @@
 // the app's Edit page, and a note typed there stays with the person's own agent. Intent: SLID-47's
 // approved piece 2D, "hosted-decks-in-app".
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { test } from "node:test";
 
 import { VERSION } from "../../src/cli.js";
 import { serve } from "../../src/server.js";
 import { HOSTED_TOKEN_COMMAND_ENV, HOSTED_URL_ENV } from "../src/identity.js";
+import { localNotesOf } from "../src/poll.js";
+import { runHostedPoll } from "../src/hosted/publish.js";
 import { runReview } from "../src/review.js";
 import { runNew } from "../src/scaffold.js";
 
@@ -70,7 +74,7 @@ async function startLocal(t, app) {
         body: JSON.stringify({ file: reviewFile }),
       })
     ).json();
-    return { reviewFile, key, page: await (await fetch(`${base}/session/${key}`)).text() };
+    return { deckDir, reviewFile, key, page: await (await fetch(`${base}/session/${key}`)).text() };
   }
   return { base, deck };
 }
@@ -91,10 +95,39 @@ test("the Edit page of a deck whose source is the folder shows no notice", async
   assert.doesNotMatch(page, /hostedNotice/);
 });
 
-test("a note typed on the Edit page of a deck the app holds reaches the person's agent and never the app", async (t) => {
+/**
+ * `slidewright poll` for the test server: a child that asks the server's real poll route and prints
+ * it with the CLI's own writer, so the capture reaches the file the way a real poll's does.
+ */
+function pollAgainst(base) {
+  const script = `
+    import { createPollOutput } from ${JSON.stringify(pathToFileURL(path.resolve("src/cli.js")).href)};
+    import { encode } from "@toon-format/toon";
+    const [file, timeoutMs] = process.argv.slice(1);
+    const response = await (await fetch(${JSON.stringify(base)} + "/api/poll?file=" + encodeURIComponent(file) + "&timeoutMs=" + timeoutMs)).json();
+    process.stdout.write(encode(createPollOutput({ file, response })));
+  `;
+  return (args, fd) => {
+    const child = spawn(
+      process.execPath,
+      ["--input-type=module", "-e", script, args[0], args[args.indexOf("--timeout-ms") + 1]],
+      {
+        stdio: ["ignore", fd, "inherit"],
+        cwd: path.resolve("."),
+      },
+    );
+    return {
+      pid: child.pid,
+      kill: (signal) => child.kill(signal),
+      done: new Promise((resolve) => child.once("exit", (code, signal) => resolve({ code, signal }))),
+    };
+  };
+}
+
+test("`deck poll` on a deck the app holds returns a note typed on its Edit page and never sends it to the app", async (t) => {
   const app = await startApp(t);
   const { base, deck } = await startLocal(t, app);
-  const { key, reviewFile } = await deck("private-notes", { url: app.url, id: "private-notes" });
+  const { key, deckDir } = await deck("private-notes", { url: app.url, id: "private-notes" });
   const typed = "Make the title shorter";
 
   const queued = await fetch(`${base}/api/${key}/prompts`, {
@@ -103,11 +136,18 @@ test("a note typed on the Edit page of a deck the app holds reaches the person's
     body: JSON.stringify({ prompts: [{ prompt: typed, tag: "message" }] }),
   });
   assert.equal(queued.status, 200);
-  const polled = await (await fetch(`${base}/api/poll?file=${encodeURIComponent(reviewFile)}&timeoutMs=0`)).json();
-  assert.equal(polled.status, "feedback");
+
+  const polled = await runHostedPoll(
+    deckDir,
+    { "timeout-ms": "5000" },
+    { localNotes: localNotesOf(deckDir, { spawnPoll: pollAgainst(base) }) },
+  );
   assert.deepEqual(
-    polled.prompts.map((prompt) => prompt.prompt),
+    polled.local_notes.prompts.map((prompt) => prompt.prompt),
     [typed],
   );
-  assert.deepEqual(app.requests, [], "nothing the person typed locally was sent to the app");
+  assert.ok(
+    app.requests.every((request) => request.startsWith("GET /api/decks/private-notes/comments")),
+    `the app was only asked for comments, got ${app.requests.join(", ")}`,
+  );
 });
