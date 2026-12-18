@@ -2,8 +2,9 @@
 // library of decks a caller can see, each deck's Edit page (the local app's own chrome and review
 // build, review-page.js) with the routes that page calls, the presentation and the publish route.
 // It never opens a file path it is given; every deck it serves was published into its own store.
-// The Edit page views, comments and presents; no route here changes a deck except publish and the
-// access routes, which take the same permission check as the MCP tools.
+// The Edit page views, comments and presents and changes no deck. A deck changes only through
+// publish, the MCP tools (write_slide, apply_ops, restore_version), the access routes and
+// DELETE /api/decks/<id>, each behind the store's permission check.
 //
 // Trust: the caller is named by the hosting platform's proxy in request headers (which ones is
 // the platform adapter's choice). The server must listen only where that proxy is the one way in
@@ -254,7 +255,7 @@ export function createHostedServer({ store, identify, groupsFor, allowedOrigins 
   function reviewState(caller, id) {
     const view = store.readable(caller, id);
     const version = view.meta.versions.at(-1).version;
-    const listed = store.listComments(caller, { deck: id, status: "all", limit: COMMENT_LIMITS.listMax });
+    const listed = store.listComments(caller, { deck: id, status: "all", limit: COMMENT_LIMITS.listMax, newest: true });
     const canResolve = can(caller, view.meta, "resolve");
     return {
       view,

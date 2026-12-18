@@ -394,6 +394,19 @@ test("the page follows the deck: a new version moves the version and the revisio
   assert.match(text(await get(handle, VIEWER, `/deck/${DECK}/artifact/index.html`)), /Edited since/);
 });
 
+// Review finding: past the list cap the page showed the oldest threads, so a newly saved comment
+// never appeared on a busy deck.
+test("past the thread cap the page shows the newest threads, the one just saved included", async () => {
+  const { handle, store } = await fixture();
+  for (let n = 1; n <= 201; n += 1) {
+    await store.addComment({ caller: VIEWER, deck: DECK, slide: FIRST_SLIDE, text: `Comment ${n}` });
+  }
+  const state = json(await get(handle, VIEWER, `/api/${DECK}/state`, { accept: "application/json" }));
+  assert.equal(state.chat.length, 200);
+  assert.equal(state.chat[0].text, "Comment 2", "the oldest one is dropped");
+  assert.equal(state.chat.at(-1).text, "Comment 201", "oldest first, ending with the newest");
+});
+
 test("comment text, authors and titles reach the Edit page only as data, never as markup", async () => {
   const { handle, store } = await fixture();
   const hostile = "</script><img src=x onerror=alert(1)>";

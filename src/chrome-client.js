@@ -1505,11 +1505,17 @@ function beginFeedbackPreparation() {
 // a real click in the frame; that is the narrowest window the browser gives.
 const HOSTED_SAVE_GAP_MS = 1000;
 let lastHostedSave = 0;
+const HOSTED_NOT_SAVED_COPY = "Your comment was not saved. Click the element again and press Comment once more.";
+const HOSTED_NOT_SAVED_HOLD_MS = 8000;
+
+// The annotation card has closed by the time this runs, so a refused note is gone from the page:
+// the person is told rather than left thinking it was saved.
 function saveHostedNote(rawPrompt) {
-  if (!navigator.userActivation?.isActive) return false;
   const now = Date.now();
-  if (now - lastHostedSave < HOSTED_SAVE_GAP_MS) return false;
-  if (!enqueuePrompt(rawPrompt)) return false;
+  if (!navigator.userActivation?.isActive || now - lastHostedSave < HOSTED_SAVE_GAP_MS || !enqueuePrompt(rawPrompt)) {
+    showSendHint(HOSTED_NOT_SAVED_COPY, HOSTED_NOT_SAVED_HOLD_MS, false);
+    return false;
+  }
   lastHostedSave = now;
   sendQueued();
   return true;
@@ -1568,6 +1574,11 @@ function requestSnapshot(action, prompts = [], endAfter = false, terminal = null
     pendingAcknowledgements.add(request.acknowledgement);
     armSendAcknowledgementWarning();
     request.timeout = setTimeout(() => completeSnapshotRequest(requestId, ""), SNAPSHOT_REQUEST_TIMEOUT_MS);
+    // A hosted post carries no page snapshot, so the save does not wait for one.
+    if (HOSTED) {
+      completeSnapshotRequest(requestId, "");
+      return;
+    }
   }
   postToFrame({ type: "lavish:requestSnapshot", snapshot_request_id: requestId });
 }
@@ -4567,18 +4578,25 @@ async function pollHosted() {
   if (again) setTimeout(pollHosted, document.hidden ? HOSTED_POLL_MS * 4 : HOSTED_POLL_MS);
 }
 
+// A redraw replaces every reply box, so an open one keeps its words, and the one being typed in
+// keeps its focus and caret; otherwise each poll that brings a new comment would take them away.
 function takeHostedReplyDrafts() {
   const drafts = new Map();
   for (const form of chatLog.querySelectorAll(".hosted-reply-form")) {
     const area = /** @type {HTMLTextAreaElement} */ (form.querySelector("textarea"));
     if (!(/** @type {HTMLElement} */ (form).hidden))
-      drafts.set(/** @type {HTMLElement} */ (form).dataset.comment, area.value);
+      drafts.set(/** @type {HTMLElement} */ (form).dataset.comment, {
+        text: area.value,
+        focused: document.activeElement === area,
+        start: area.selectionStart,
+        end: area.selectionEnd,
+      });
   }
   return drafts;
 }
 
 function restoreHostedReplyDrafts(drafts) {
-  for (const [comment, text] of drafts) {
+  for (const [comment, draft] of drafts) {
     const form = /** @type {HTMLFormElement | null} */ (
       [...chatLog.querySelectorAll(".hosted-reply-form")].find(
         (item) => /** @type {HTMLElement} */ (item).dataset.comment === comment,
@@ -4586,7 +4604,12 @@ function restoreHostedReplyDrafts(drafts) {
     );
     if (!form) continue;
     form.hidden = false;
-    /** @type {HTMLTextAreaElement} */ (form.querySelector("textarea")).value = text;
+    const area = /** @type {HTMLTextAreaElement} */ (form.querySelector("textarea"));
+    area.value = draft.text;
+    if (draft.focused) {
+      area.focus({ preventScroll: true });
+      area.setSelectionRange(draft.start, draft.end);
+    }
   }
 }
 

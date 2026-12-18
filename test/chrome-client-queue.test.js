@@ -8500,20 +8500,31 @@ test("a hosted note is saved as a comment when its card is pressed, and a deck s
   await post({ type: "lavish:sendQueuedPrompts" });
   assert.deepEqual(chrome.queued(), [], "a note with no click is not even queued");
   assert.equal(posted.length, 0, "and nothing is posted");
+  // Review finding: a refused note vanished without a word after its card had closed.
+  assert.equal(chrome.element("sendHint").hidden, false, "the page says the comment was not saved");
+  assert.match(chrome.element("sendHint").textContent, /not saved/);
 
   // The person presses the card's button: the note is a comment at once, with no Send step, and
   // it carries the version the person was looking at.
   userActive.value = true;
-  await post({ type: "lavish:queuePrompt", prompt: note("Shorten the title", "card-1") }, { answerSnapshot: true });
-  assert.equal(posted.length, 1);
+  await post({ type: "lavish:queuePrompt", prompt: note("Shorten the title", "card-1") });
+  assert.equal(posted.length, 1, "saved without waiting for a page snapshot from the frame");
+  // Review finding: a hosted save asked the frame for a snapshot it then dropped.
+  assert.equal(
+    chrome.postedToFrame.some((message) => message.type === "lavish:requestSnapshot"),
+    false,
+    "a hosted save asks the frame for no snapshot",
+  );
   assert.deepEqual(
     posted[0].prompts.map((prompt) => [prompt.prompt, prompt.hosted_version]),
     [["Shorten the title", 3]],
   );
 
   // A second post straight after is faster than anyone can open, write and press a card.
+  chrome.element("sendHint").textContent = "";
   await post({ type: "lavish:queuePrompt", prompt: note("Second, too fast", "card-2") });
   assert.equal(posted.length, 1, "a burst of saves in one moment is refused");
+  assert.match(chrome.element("sendHint").textContent, /not saved/, "and the person is told");
   assert.equal(
     chrome.queued().some((prompt) => prompt.prompt === "Second, too fast"),
     false,

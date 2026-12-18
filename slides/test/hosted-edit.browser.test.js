@@ -27,6 +27,7 @@ const SAMPLE = readFileSync(path.join(EXAMPLE, "deck.html"), "utf8");
 const DECK = "cleaner-air-1234abcd";
 const OWNER = { principal: "owner@example.com" };
 
+const threads = (page) => page.$$eval("#chatLog .hosted-thread", (nodes) => nodes.length);
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 async function until(check, timeoutMs = 10_000) {
   const end = Date.now() + timeoutMs;
@@ -140,9 +141,28 @@ test(
         if (button.textContent === "Reply") /** @type {HTMLElement} */ (button).click();
       }
     });
-    await viewer.type("#chatLog .hosted-reply-form:not([hidden]) textarea", "It wraps on two lines");
+    await viewer.type("#chatLog .hosted-reply-form:not([hidden]) textarea", "It wraps");
+    // Review finding: a comment arriving while a reply is typed redrew the panel and took the focus
+    // and caret away. The redraw keeps both, so the person types on.
+    await store.addComment({
+      caller: { principal: "editor@example.com" },
+      deck: DECK,
+      slide: "30d1c167",
+      text: "Also check the date",
+    });
+    assert.ok(await until(async () => (await threads(viewer)) === 2, 15_000), "the new comment reaches the open page");
+    assert.equal(
+      await viewer.evaluate(() => document.activeElement?.closest(".hosted-reply-form") !== null),
+      true,
+      "the reply box keeps the focus",
+    );
+    await viewer.keyboard.type(" on two lines");
     await viewer.click("#chatLog .hosted-reply-form:not([hidden]) button[type=submit]");
     await until(() => store.listComments(OWNER, { deck: DECK, status: "all" }).comments[0].replies.length === 1);
+    assert.equal(
+      store.listComments(OWNER, { deck: DECK, status: "all" }).comments[0].replies[0].text,
+      "It wraps on two lines",
+    );
     await wait(1000);
     assert.equal(
       await viewer.$$eval("#chatLog .hosted-reply-form:not([hidden])", (forms) => forms.length),
@@ -152,7 +172,8 @@ test(
     assert.equal(await viewer.$eval("#chatLog .hosted-reply-form textarea", (area) => area.value), "");
 
     // An agent takes the comment up over MCP: the page names whose agent has it, and the comment is
-    // still unresolved, so the editor is offered Resolve, not Reopen.
+    // still unresolved, so the editor is offered Resolve, not Reopen. The editor's page sat in a
+    // background tab, whose slower poll may already be scheduled, hence the longer wait.
     await store.claimComment({
       caller: { principal: "editor@example.com" },
       deck: DECK,
@@ -167,7 +188,7 @@ test(
             node.textContent.includes("Taken up by") ? node.textContent : "",
           )
           .catch(() => ""),
-      12_000,
+      30_000,
     );
     assert.match(claimedText, /Taken up by editor@example\.com's agent \(Claude Code\)/);
     assert.equal(await editor.$eval("#chatLog .hosted-status", (node) => node.textContent), "claimed");

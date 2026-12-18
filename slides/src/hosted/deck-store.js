@@ -1029,11 +1029,11 @@ export function createDeckStore(files, { now = () => new Date(), maxEvents = COM
 
     /**
      * A deck's comments, oldest first, filtered by status (`open` by default), slide (an id or a
-     * number) and author. Needs CAN_VIEW.
+     * number) and author. Past `limit` it keeps the oldest, or the newest with `newest`. Needs CAN_VIEW.
      * @param {{ principal: string } | null} caller
-     * @param {{ deck: string, status?: string, slide?: string, author?: string, limit?: number }} query
+     * @param {{ deck: string, status?: string, slide?: string, author?: string, limit?: number, newest?: boolean }} query
      */
-    listComments(caller, { deck, status = "open", slide, author, limit }) {
+    listComments(caller, { deck, status = "open", slide, author, limit, newest = false }) {
       const entry = commentable(caller, deck, "read");
       if (!COMMENT_STATUSES.includes(status)) {
         throw new AxiError(`status must be ${COMMENT_STATUSES.join(", ")}`, "VALIDATION_ERROR");
@@ -1062,7 +1062,7 @@ export function createDeckStore(files, { now = () => new Date(), maxEvents = COM
         status,
         matching: matching.length,
         truncated: matching.length > max,
-        comments: matching.slice(0, max).map((thread) => describe(entry, thread)),
+        comments: (newest ? matching.slice(-max) : matching.slice(0, max)).map((thread) => describe(entry, thread)),
       };
     },
 
