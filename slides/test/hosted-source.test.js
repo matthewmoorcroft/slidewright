@@ -568,6 +568,7 @@ test("a review copy stays viewable with a notice, and only its owner's publish m
   const comment = await store.addComment({ caller: VIEWER, deck: ID, slide, text: "Hi" });
 
   await assert.rejects(store.publish({ caller: ANNA, id: ID, files: deckFiles() }), /needs CAN_MANAGE/);
+  await assert.rejects(store.publish({ caller: VIEWER, id: ID, files: deckFiles() }), /needs CAN_MANAGE/);
   assert.equal(store.manifest(OWNER, ID).source, "review-copy", "a refused publish changed nothing");
 
   const done = await store.publish({ caller: OWNER, id: ID, files: deckFiles() });

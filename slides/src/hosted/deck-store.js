@@ -639,9 +639,6 @@ export function createDeckStore(files, { now = () => new Date(), maxEvents = COM
           if (left && isRemovedRecord(left)) await purge(deckId);
         }
         if (existing && !can(caller, existing, "read")) throw notFound();
-        if (existing && !can(caller, existing, "publish")) {
-          throw new AxiError("Publishing a new version needs CAN_EDIT on this deck", "FORBIDDEN");
-        }
         if (existing?.source === "hosted") {
           throw new AxiError(
             "This deck is already in the app: its source is the app, so a whole-deck publish would overwrite other people's slide edits",
@@ -649,14 +646,12 @@ export function createDeckStore(files, { now = () => new Date(), maxEvents = COM
             ["Read it with `deck hosted pull`, and change it with the app's apply_ops and write_slide tools"],
           );
         }
+        // Only a review copy reaches here, and the owner's folder stops being its source.
         if (existing && !can(caller, existing, "manage")) {
           throw new AxiError(
             "Making the app hold a review copy needs CAN_MANAGE on this deck: its owner's folder stops being the source",
             "FORBIDDEN",
           );
-        }
-        if (existing && grants.length && !can(caller, existing, "manage")) {
-          throw new AxiError("Changing who has access needs CAN_MANAGE on this deck", "FORBIDDEN");
         }
         if (!published.length || published.length > PUBLISH_LIMITS.maxFiles) {
           throw new AxiError(`A publish holds 1 to ${PUBLISH_LIMITS.maxFiles} files`, "VALIDATION_ERROR");

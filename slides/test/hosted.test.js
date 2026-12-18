@@ -140,7 +140,7 @@ test("the store: publish creates, versions, survives a reload, and hides decks f
   );
   await assert.rejects(
     store.publish({ caller: VIEWER, id: "cleaner-air-1234abcd", files: deckFiles() }),
-    /needs CAN_EDIT/,
+    /source is the app/,
   );
   // Once the app holds the deck, a second whole-deck publish would overwrite other people's edits.
   await assert.rejects(
@@ -376,7 +376,11 @@ test("requests: identity is required, cross-site writes are refused, publish goe
   const publish = (caller, id, extra = {}) =>
     handle({ method: "POST", url: `/api/decks/${id}/versions`, headers: as(caller), body: body({ files, ...extra }) });
   assert.equal((await publish(STRANGER, "cleaner-air-1234abcd")).status, 404);
-  assert.equal((await publish(VIEWER, "cleaner-air-1234abcd")).status, 403);
+  assert.equal(
+    (await publish(VIEWER, "cleaner-air-1234abcd")).status,
+    400,
+    "the deck is in the app: nobody republishes it",
+  );
   const again = await publish(EDITOR, "cleaner-air-1234abcd");
   assert.equal(again.status, 400, "a deck the app holds takes no whole-deck publish");
   assert.match(parse(again).error, /source is the app/);

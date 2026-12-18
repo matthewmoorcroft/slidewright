@@ -328,7 +328,7 @@ Hosted decks (a hosting app holds the deck, so people and agents edit and commen
                                    one-line note. You become the owner of a new deck. Missing slide
                                    ids are added. From then on the deck changes only in the app
                                    (the MCP tools read_deck, apply_ops, write_slide), and this
-                                   folder is a working copy; its local Edit page links to the app.
+                                   folder is a working copy.
                                    A review copy published by an earlier version becomes app-held
                                    when its owner (needs manage) runs this; until then it stays
                                    viewable in the app with a notice, and cannot be changed there.
