@@ -1,0 +1,257 @@
+// Layout findings on a hosted deck: an editor's browser reports a measurement of the Edit page, the
+// app keeps the warnings, and check_deck returns them beside the lint. The app runs no browser, so
+// these tests report passes the way the page does (the finding shapes are the ones the SDK's audit
+// produces, see test/layout-warnings.test.js) and read what an agent would read. The page and a
+// real Chrome are exercised in hosted-layout.browser.test.js.
+//
+// Intent: the task's words, "the hosting app accepts the Edit page's layout reports, shows the
+// same layout warnings as the local page, and check_deck returns the newest browser-measured
+// findings beside its lint; the app runs no Chrome for this."
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+import { createDeckStore, memoryFiles } from "../src/hosted/deck-store.js";
+import { applyOpsProducer, lintHostedDeck, touchedBy } from "../src/hosted/edits.js";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+const SAMPLE = readFileSync(path.join(root, "examples/cleaner-air/deck.html"), "utf8");
+const ID = "cleaner-air-1234abcd";
+const OWNER = { principal: "owner@example.com" };
+const EDITOR = { principal: "anna@example.com" };
+const VIEWER = { principal: "viewer@example.com" };
+const STRANGER = { principal: "nobody@example.com" };
+const GRANTS = [
+  { principal: "anna@example.com", level: "CAN_EDIT" },
+  { principal: "viewer@example.com", level: "CAN_VIEW" },
+];
+const deckFiles = [
+  { path: "deck.html", bytes: Buffer.from(SAMPLE) },
+  { path: "theme/theme.css", bytes: Buffer.from("body.deck{color:#222}") },
+  { path: "theme/theme.json", bytes: Buffer.from('{"name":"neutral"}') },
+];
+
+// Findings as the Edit page's audit sends them.
+const CLIPPED = {
+  selector: ".slide[data-slide-id='s2'] p.lead",
+  kind: "clipped-text",
+  axis: "vertical",
+  overflowPx: 27,
+  severity: "error",
+};
+const OVERFLOW = { selector: "html", kind: "page-horizontal-overflow", axis: "horizontal", overflowPx: 120, severity: "error" };
+
+let clock = 0;
+const tick = () => new Date(Date.UTC(2026, 11, 14, 12, 0, clock++));
+
+async function adopted(files = memoryFiles()) {
+  clock = 0;
+  const store = createDeckStore(files, { now: tick });
+  await store.publish({ caller: OWNER, id: ID, files: deckFiles, grants: GRANTS, adopt: true, note: "First" });
+  return { files, store };
+}
+
+/** A pass as the page posts it. */
+const pass = (version, findings, { width = 1440, complete = true, targetPresenceComplete = true } = {}) => ({
+  complete,
+  target_presence_complete: targetPresenceComplete,
+  artifact_revision: version,
+  viewport_width: width,
+  findings,
+});
+
+const check = (store, caller = EDITOR) => lintHostedDeck(store.workingCopy(caller, ID));
+
+/** A new version of the deck: the first slide skipped. */
+async function publishNewVersion(store) {
+  const [slide] = store.workingCopy(OWNER, ID).slides;
+  const items = [{ n: 1, target: { type: "slide-op", op: "skip", slide_id: slide.slide_id, skip: true } }];
+  return store.change({
+    caller: OWNER,
+    deck: ID,
+    action: "apply_ops",
+    touches: touchedBy(items),
+    base: { [slide.slide_id]: slide.hash },
+    produce: applyOpsProducer(items),
+  });
+}
+
+test("check_deck says a deck nobody has opened has no browser measurement, and tells the agent what to do", async () => {
+  const { store } = await adopted();
+  const report = await check(store);
+  assert.equal(report.layout_checked, false);
+  assert.deepEqual(report.layout.warnings, []);
+  assert.match(report.layout_note, /Edit page in a browser as an editor/);
+});
+
+test("an editor's pass is kept and check_deck returns its findings beside the lint", async () => {
+  const { store } = await adopted();
+  const result = await store.recordLayout({ caller: EDITOR, id: ID, report: pass(1, [CLIPPED, OVERFLOW]) });
+  assert.equal(result.status, "recorded");
+  assert.equal(result.warnings.length, 2);
+
+  const report = await check(store);
+  assert.equal(report.layout_checked, true);
+  assert.equal(report.layout_note, undefined);
+  assert.equal(report.layout.version, 1);
+  assert.equal(report.layout.active_count, 2);
+  assert.deepEqual(
+    report.layout.warnings.map((warning) => [warning.rule, warning.selector, warning.viewport, warning.status]),
+    [
+      ["clipped-text", CLIPPED.selector, "desktop", "open"],
+      ["page-horizontal-overflow", "html", "desktop", "open"],
+    ],
+  );
+  assert.match(report.layout.warnings[1].explanation, /120px wider than the 1440px viewport/);
+  // The lint still comes with it.
+  assert.equal(typeof report.errors, "number");
+  assert.deepEqual(report.layout.measured, [
+    { viewport_class: "desktop", viewport_width: 1440, version: 1, measured_at: "2026-12-14T12:00:01.000Z" },
+  ]);
+});
+
+test("the Edit page's warning list is the same warnings, with the strings the local page shows", async () => {
+  const { store } = await adopted();
+  await store.recordLayout({ caller: EDITOR, id: ID, report: pass(1, [CLIPPED]) });
+  const { warnings } = store.layoutWarnings(VIEWER, ID);
+  assert.equal(warnings.length, 1);
+  assert.equal(warnings[0].title, "Text cut off by its container");
+  assert.equal(warnings[0].status_label, "Open");
+  assert.equal(warnings[0].viewport_label, "Desktop");
+  assert.equal(warnings[0].active, true);
+});
+
+test("a pass for an older version is refused as stale and changes nothing", async () => {
+  const { store } = await adopted();
+  await publishNewVersion(store);
+  const result = await store.recordLayout({ caller: EDITOR, id: ID, report: pass(1, [CLIPPED]) });
+  assert.equal(result.status, "stale");
+  assert.deepEqual(result.warnings, []);
+  assert.equal((await check(store)).layout_checked, false);
+});
+
+test("a deck changed after its last pass is not reported as checked, and its old findings say so", async () => {
+  const { store } = await adopted();
+  await store.recordLayout({ caller: EDITOR, id: ID, report: pass(1, [CLIPPED]) });
+  await publishNewVersion(store);
+  const report = await check(store);
+  assert.equal(report.layout_checked, false);
+  assert.match(report.layout_note, /newest measurement is of version 1, and the deck is at version 2/);
+  assert.equal(report.layout.warnings[0].measured_before_this_version, true);
+  assert.equal(report.layout.behind_count, 1);
+});
+
+test("a finding gone from a complete pass of a newer version is resolved and leaves check_deck", async () => {
+  const { store } = await adopted();
+  await store.recordLayout({ caller: EDITOR, id: ID, report: pass(1, [CLIPPED]) });
+  await publishNewVersion(store);
+  await store.recordLayout({ caller: EDITOR, id: ID, report: pass(2, []) });
+  const report = await check(store);
+  assert.equal(report.layout_checked, true);
+  assert.deepEqual(report.layout.warnings, []);
+  assert.equal(store.layoutWarnings(EDITOR, ID).warnings[0].status, "resolved");
+});
+
+test("a pass that did not finish keeps the finding as unverified and does not count as a measurement", async () => {
+  const { store } = await adopted();
+  await store.recordLayout({ caller: EDITOR, id: ID, report: pass(1, [CLIPPED]) });
+  await publishNewVersion(store);
+  await store.recordLayout({
+    caller: EDITOR,
+    id: ID,
+    report: pass(2, [], { complete: false, targetPresenceComplete: false }),
+  });
+  const report = await check(store);
+  assert.equal(report.layout_checked, false);
+  assert.equal(report.layout.warnings[0].status, "unverified");
+});
+
+test("a pass at one width never clears a finding from another width", async () => {
+  const { store } = await adopted();
+  await store.recordLayout({ caller: EDITOR, id: ID, report: pass(1, [CLIPPED], { width: 390 }) });
+  await publishNewVersion(store);
+  await store.recordLayout({ caller: EDITOR, id: ID, report: pass(2, [], { width: 1440 }) });
+  const report = await check(store);
+  assert.deepEqual(
+    report.layout.warnings.map((warning) => [warning.viewport, warning.status]),
+    [["mobile", "open"]],
+  );
+  assert.deepEqual(
+    report.layout.measured.map((entry) => [entry.viewport_class, entry.version]),
+    [
+      ["desktop", 2],
+      ["mobile", 1],
+    ],
+  );
+});
+
+test("dismissing a warning takes it out of check_deck, and a later pass that finds it again brings it back", async () => {
+  const { store } = await adopted();
+  await store.recordLayout({ caller: EDITOR, id: ID, report: pass(1, [CLIPPED]) });
+  const id = store.layoutWarnings(EDITOR, ID).warnings[0].id;
+  const dismissed = await store.dismissLayoutWarning({ caller: EDITOR, id: ID, warning: id });
+  assert.equal(dismissed.status, "dismissed");
+  assert.deepEqual((await check(store)).layout.warnings, []);
+  assert.equal((await store.dismissLayoutWarning({ caller: EDITOR, id: ID, warning: id })).status, "unchanged");
+  await publishNewVersion(store);
+  await store.recordLayout({ caller: EDITOR, id: ID, report: pass(2, [CLIPPED]) });
+  assert.equal((await check(store)).layout.warnings.length, 1);
+});
+
+test("only an editor may report or dismiss, a viewer reads, and a stranger finds no such deck", async () => {
+  const { store } = await adopted();
+  await assert.rejects(store.recordLayout({ caller: VIEWER, id: ID, report: pass(1, []) }), /CAN_EDIT/);
+  await assert.rejects(store.dismissLayoutWarning({ caller: VIEWER, id: ID, warning: "x" }), /CAN_EDIT/);
+  assert.deepEqual(store.layoutWarnings(VIEWER, ID).warnings, []);
+  await assert.rejects(store.recordLayout({ caller: STRANGER, id: ID, report: pass(1, []) }), /No such deck/i);
+  assert.throws(() => store.layoutWarnings(STRANGER, ID), /No such deck/i);
+});
+
+test("the warnings survive the app restarting", async () => {
+  const { files, store } = await adopted();
+  await store.recordLayout({ caller: EDITOR, id: ID, report: pass(1, [CLIPPED]) });
+  const again = createDeckStore(files, { now: tick });
+  await again.load();
+  const report = await check(again);
+  assert.equal(report.layout_checked, true);
+  assert.equal(report.layout.warnings.length, 1);
+});
+
+test("two editors reporting at once, from two running copies, both land", async () => {
+  const { files, store } = await adopted();
+  const other = createDeckStore(files, { now: tick });
+  await other.load();
+  await store.recordLayout({ caller: EDITOR, id: ID, report: pass(1, [CLIPPED], { width: 1440 }) });
+  // `other` read the deck's layout before that write and is now behind it.
+  await other.recordLayout({ caller: OWNER, id: ID, report: pass(1, [OVERFLOW], { width: 390 }) });
+  const fresh = createDeckStore(files, { now: tick });
+  await fresh.load();
+  assert.deepEqual(
+    fresh
+      .layoutWarnings(OWNER, ID)
+      .warnings.map((warning) => [warning.rule, warning.viewport_class])
+      .sort(),
+    [
+      ["clipped-text", "desktop"],
+      ["page-horizontal-overflow", "mobile"],
+    ],
+  );
+});
+
+test("a repeat of a pass that found the same thing writes nothing", async () => {
+  const { files, store } = await adopted();
+  await store.recordLayout({ caller: EDITOR, id: ID, report: pass(1, [CLIPPED]) });
+  const before = files.files.get(`decks/${ID}/layout.json`);
+  const repeat = await store.recordLayout({ caller: OWNER, id: ID, report: pass(1, [CLIPPED]) });
+  assert.equal(repeat.changed, false);
+  assert.equal(files.files.get(`decks/${ID}/layout.json`), before);
+});
+
+test("removing a deck takes its layout record with it", async () => {
+  const { files, store } = await adopted();
+  await store.recordLayout({ caller: EDITOR, id: ID, report: pass(1, [CLIPPED]) });
+  await store.removeDeck({ caller: OWNER, deck: ID });
+  assert.equal(files.files.get(`decks/${ID}/layout.json`), undefined);
+});

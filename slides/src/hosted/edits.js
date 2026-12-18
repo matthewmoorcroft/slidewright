@@ -153,11 +153,13 @@ export function writeSlideProducer({ slide, html: fragment, after }) {
 
 /**
  * check_deck: the deck's lint (the rules of its design pack, the deck's own rules and its
- * structure), the part of `deck check` that needs no browser. The layout measurements need
- * Chrome, so they run on the agent's own computer after `deck hosted pull`.
- * @param {{ html: string, readFile: (path: string) => Promise<Buffer | null> }} deck
+ * structure), and beside it the layout findings an editor's browser last measured on the Edit page
+ * (`deck.layout`, see layout.js). The app runs no browser itself, so a deck nobody has opened
+ * since its last change says so, and `deck check` on a pulled copy stays the way to measure
+ * without one.
+ * @param {{ html: string, readFile: (path: string) => Promise<Buffer | null>, layout?: ReturnType<typeof import("./layout.js").layoutForCheck> }} deck
  */
-export async function lintHostedDeck({ html, readFile }) {
+export async function lintHostedDeck({ html, readFile, layout }) {
   const dir = mkdtempSync(path.join(os.tmpdir(), "hosted-lint-"));
   try {
     writeFileSync(path.join(dir, DECK_HTML_FILE), html);
@@ -180,7 +182,7 @@ export async function lintHostedDeck({ html, readFile }) {
     return {
       ...lintReport(design, html),
       layout_checked: false,
-      note: "Layout measurements need Chrome: run `deck hosted pull`, then `deck check` on your computer",
+      ...layout,
     };
   } finally {
     rmSync(dir, { recursive: true, force: true });

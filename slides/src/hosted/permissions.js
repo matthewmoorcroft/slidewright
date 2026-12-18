@@ -27,6 +27,7 @@ const ACTION_LEVEL = {
   comment: "CAN_VIEW",
   resolve: "CAN_EDIT",
   publish: "CAN_EDIT",
+  layout: "CAN_EDIT",
   manage: "CAN_MANAGE",
 };
 

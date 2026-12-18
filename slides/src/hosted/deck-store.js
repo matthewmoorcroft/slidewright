@@ -19,6 +19,8 @@
 //   decks/<id>/<dir>/...          one version's folder: deck.html, files.json and the files that
 //                                 version changed (see versions.js)
 //   decks/<id>/comments/e<n>.json one file per comment event (see comments.js), never rewritten
+//   decks/<id>/layout.json        the browser-measured layout warnings (see layout.js), rewritten
+//                                 against the tag it was read at
 //
 // One in-process queue serialises every change, in the order requests arrive, and reads come from
 // memory after `load()`. On storage with a real conditional write, the conditional commit also keeps a second instance from overwriting.
@@ -46,6 +48,16 @@ import {
   versionSlides,
   writtenBy,
 } from "./comments.js";
+import {
+  dismissLayout,
+  emptyLayout,
+  foldLayoutReport,
+  layoutBytes,
+  layoutForCheck,
+  layoutForPage,
+  layoutPath,
+  parseLayout,
+} from "./layout.js";
 import { can, describeAccess, mergeGrants, principalKey, withoutGrants } from "./permissions.js";
 import { PreconditionFailed, assertHostedFiles, memoryFiles } from "./files.js";
 import { publishedDeckTitle, readPublishedSlides } from "./published-deck.js";
@@ -138,7 +150,7 @@ function lostRace() {
  */
 export function createDeckStore(files, { now = () => new Date(), maxEvents = COMMENT_LIMITS.maxEvents } = {}) {
   assertHostedFiles(files);
-  /** @type {Map<string, { meta: any, tag: string, html: string, list: Map<string, import("./versions.js").StoredFile>, slides: ReturnType<typeof readPublishedSlides> | null, events: any[], lastSeq: number, threads: Map<string, any> | null }>} */
+  /** @type {Map<string, { meta: any, tag: string, html: string, list: Map<string, import("./versions.js").StoredFile>, slides: ReturnType<typeof readPublishedSlides> | null, events: any[], lastSeq: number, threads: Map<string, any> | null, layout: import("./layout.js").LayoutRecord, layoutTag: string | null }>} */
   const decks = new Map();
   /** @type {Promise<unknown>} */
   let queue = Promise.resolve();
@@ -192,6 +204,7 @@ export function createDeckStore(files, { now = () => new Date(), maxEvents = COM
       return null;
     }
     const { events, lastSeq } = await readEvents(id);
+    const layoutFile = await files.readTagged(layoutPath(id));
     const list = await readList(id, meta.versions.at(-1));
     const bytes = await files.read(storedPath(id, list, DECK_HTML_FILE) ?? `decks/${id}/none`);
     return {
@@ -203,6 +216,8 @@ export function createDeckStore(files, { now = () => new Date(), maxEvents = COM
       events,
       lastSeq,
       threads: null,
+      layout: parseLayout(layoutFile?.bytes),
+      layoutTag: layoutFile?.tag ?? null,
     };
   }
 
@@ -417,7 +432,49 @@ export function createDeckStore(files, { now = () => new Date(), maxEvents = COM
         const stored = storedPath(entry.meta.id, entry.list, path);
         return stored ? files.read(stored) : null;
       },
+      layout: layoutForCheck(entry.layout, entry.meta.versions.at(-1).version),
     };
+  }
+
+  /**
+   * Change a deck's layout record and write it against the tag it was read at. A record another
+   * writer moved on is read again and the change made to that, so two editors reporting at once
+   * both land.
+   * @param {any} entry
+   * @param {(layout: import("./layout.js").LayoutRecord) => { layout: import("./layout.js").LayoutRecord, changed: boolean }} change
+   */
+  async function changeLayout(entry, change) {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const result = change(entry.layout);
+      if (!result.changed) return result;
+      try {
+        entry.layoutTag = await files.writeIf(layoutPath(entry.meta.id), layoutBytes(result.layout), entry.layoutTag);
+        entry.layout = result.layout;
+        return result;
+      } catch (error) {
+        if (!(error instanceof PreconditionFailed)) throw error;
+        const current = await files.readTagged(layoutPath(entry.meta.id));
+        entry.layout = parseLayout(current?.bytes);
+        entry.layoutTag = current?.tag ?? null;
+      }
+    }
+    throw lostRace();
+  }
+
+  /** A deck the caller may see; one they cannot see does not exist. */
+  function visible(caller, id) {
+    const entry = decks.get(String(id ?? ""));
+    if (!entry || !can(caller, entry.meta, "read")) throw notFound();
+    return entry;
+  }
+
+  /** A deck whose layout the caller may report on or dismiss warnings of: CAN_EDIT. */
+  function layoutEditable(caller, id) {
+    const entry = visible(caller, id);
+    if (!can(caller, entry.meta, "layout")) {
+      throw new AxiError("Reporting or dismissing layout warnings needs CAN_EDIT on this deck", "FORBIDDEN");
+    }
+    return entry;
   }
 
   /** A hosted deck the caller may change: unseen is "no such deck", seen but read-only is refused. */
@@ -492,7 +549,20 @@ export function createDeckStore(files, { now = () => new Date(), maxEvents = COM
     const tag = await commitMeta(next, entry?.tag ?? null);
     // A new version keeps every comment: only the deck's own records change.
     if (entry) Object.assign(entry, { meta: next, tag, html, slides, list });
-    else decks.set(meta.id, { meta: next, tag, html, slides, list, events: [], lastSeq: 0, threads: null });
+    else {
+      decks.set(meta.id, {
+        meta: next,
+        tag,
+        html,
+        slides,
+        list,
+        events: [],
+        lastSeq: 0,
+        threads: null,
+        layout: emptyLayout(),
+        layoutTag: null,
+      });
+    }
     return { meta: next, record, slides, version };
   }
 
@@ -792,6 +862,49 @@ export function createDeckStore(files, { now = () => new Date(), maxEvents = COM
      * @param {string} id
      */
     workingCopy: (caller, id) => working(caller, id),
+
+    /**
+     * The layout warnings the Edit page shows for a deck, for a caller who may read it.
+     * @param {{ principal: string, groups?: string[] } | null} caller
+     * @param {string} id
+     */
+    layoutWarnings(caller, id) {
+      return layoutForPage(visible(caller, id).layout);
+    },
+
+    /**
+     * Fold one browser measurement of a deck into its warnings. The page names the version it
+     * measured; a pass for any other version is `stale` and changes nothing. Needs CAN_EDIT.
+     * @param {{ caller: { principal: string, groups?: string[] } | null, id: string, report: unknown }} request
+     */
+    recordLayout({ caller, id, report }) {
+      return serial(async () => {
+        const entry = layoutEditable(caller, id);
+        const version = entry.meta.versions.at(-1).version;
+        const at = now().toISOString();
+        let stale = false;
+        const result = await changeLayout(entry, (layout) => {
+          const folded = foldLayoutReport(layout, report, { version, at });
+          stale = folded.stale;
+          return folded;
+        });
+        return { status: stale ? "stale" : "recorded", changed: result.changed, ...layoutForPage(entry.layout) };
+      });
+    },
+
+    /**
+     * Dismiss one layout warning: it needs no fix. Needs CAN_EDIT.
+     * @param {{ caller: { principal: string, groups?: string[] } | null, id: string, warning: string }} request
+     */
+    dismissLayoutWarning({ caller, id, warning }) {
+      return serial(async () => {
+        const entry = layoutEditable(caller, id);
+        const result = await changeLayout(entry, (layout) =>
+          dismissLayout(layout, String(warning ?? ""), entry.meta.versions.at(-1).version),
+        );
+        return { status: result.changed ? "dismissed" : "unchanged", ...layoutForPage(entry.layout) };
+      });
+    },
 
     /**
      * The versions of a deck, newest first: who made each, when, what it did and which slides it
