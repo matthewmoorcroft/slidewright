@@ -24,9 +24,9 @@ import { readZip } from "../src/zip.js";
 const runBrowserE2e = process.env.LAVISH_AXI_BROWSER_E2E === "1";
 const VIEWER = { principal: "viewer@example.com" };
 
-const SLIDES = `<div class="slide" id="slide-1"><h1>Build</h1><ul><li data-step="1">One</li><li data-step="2">Two</li></ul></div>
-<div class="slide" id="slide-2"><h1>Plain</h1><p style="margin:0 96px">Second slide</p></div>
-<div class="slide" id="slide-3" data-skip><h1>Backup</h1></div>`;
+const SLIDES = `<div class="slide" id="slide-1" data-slide-id="s1"><h1>Build</h1><ul><li data-step="1">One</li><li data-step="2">Two</li></ul></div>
+<div class="slide" id="slide-2" data-slide-id="s2"><h1>Plain</h1><p style="margin:0 96px">Second slide</p></div>
+<div class="slide" id="slide-3" data-slide-id="s3" data-skip><h1>Backup</h1></div>`;
 
 async function publishedServer(t, { allowedOrigin = "", slides = SLIDES, headExtra = "" } = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), "hosted-export-browser-"));
@@ -253,8 +253,8 @@ document.addEventListener("DOMContentLoaded", () => {
   worker.onerror = () => {};
 });
 </script>`;
-    const slides = `<div class="slide" id="slide-1"><h1>Start</h1></div>
-<div class="slide" id="slide-2"><h1>Probe</h1><p style="margin:0 96px">not run</p></div>`;
+    const slides = `<div class="slide" id="slide-1" data-slide-id="s1"><h1>Start</h1></div>
+<div class="slide" id="slide-2" data-slide-id="s2"><h1>Probe</h1><p style="margin:0 96px">not run</p></div>`;
     const { exportFile } = await publishedServer(t, { slides, headExtra: script });
     const { bytes } = await exportFile({ format: "pptx", still: true });
     const text = new Map(readZip(bytes).map((entry) => [entry.name, entry.data.toString("utf8")])).get(
