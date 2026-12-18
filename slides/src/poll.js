@@ -682,7 +682,11 @@ export async function runPoll(args) {
           : {}),
       };
     }
-    return (await import("./hosted/publish.js")).runHostedPoll(deckDir, { ...flags, all: switches.all }, { localNotes });
+    return (await import("./hosted/publish.js")).runHostedPoll(
+      deckDir,
+      { ...flags, all: switches.all },
+      { localNotes },
+    );
   }
   return runDurablePoll({
     deckDir,
