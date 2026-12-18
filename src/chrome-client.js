@@ -2343,8 +2343,9 @@ function initializeLayoutGate() {
 // ---------------------------------------------------------------------------
 
 async function submitLayoutDiagnostics(pass) {
-  // A hosted deck is a published copy with no layout inbox; the page gate is off there too.
-  if (HOSTED) return { warnings: [] };
+  // A hosted deck takes a measurement only from an editor's page (the app keeps the findings for
+  // the deck's agents), and the page gate is off there.
+  if (HOSTED && !HOSTED.canResolve) return { warnings: layoutWarnings };
   const response = await fetch("/api/" + key + "/layout-diagnostics", {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -2464,18 +2465,22 @@ function createWarningChip(text, extraClass) {
   return chip;
 }
 
+// A hosted deck's warnings can be read by anyone who sees the deck and changed only by an editor.
+const canActOnWarnings = !HOSTED || HOSTED.canResolve === true;
 function createWarningRow(warning) {
   const row = document.createElement("div");
   row.className = "warning-row" + (warning.outstanding ? " is-outstanding" : "");
   row.dataset.warningId = warning.id;
   const pending = pendingLayoutWarningIds().has(warning.id);
-  const selectable = warning.selectable && !pending;
+  const selectable = warning.selectable && !pending && canActOnWarnings;
   const unavailableLabel = pending ? "is queued to send" : "is already queued for a fix";
   const statusLabel = pending ? "Queued for send" : warning.status_label;
 
   const checkbox = document.createElement("input");
   checkbox.type = "checkbox";
   checkbox.className = "warning-select";
+  // A viewer of a hosted deck reads the warnings; the box keeps its column so the rows line up.
+  if (!canActOnWarnings) checkbox.style.visibility = "hidden";
   checkbox.checked = selectable && selectedWarningIds.has(warning.id);
   checkbox.disabled = !selectable;
   checkbox.setAttribute(
@@ -2542,7 +2547,7 @@ function createWarningRow(warning) {
       : warning.title + " cannot be dismissed while " + (pending ? "queued to send" : "a fix is queued"),
   );
   dismiss.addEventListener("click", () => dismissWarning(warning.id));
-  actions.appendChild(dismiss);
+  if (canActOnWarnings) actions.appendChild(dismiss);
   body.appendChild(actions);
 
   row.appendChild(body);
@@ -2965,7 +2970,6 @@ async function queueSelectedWarningFixes() {
 }
 
 async function refreshLayoutWarnings() {
-  if (HOSTED) return;
   try {
     const response = await fetch("/api/" + key + "/layout-warnings");
     if (!response.ok) return;
@@ -4615,6 +4619,8 @@ let eventReconnectDelayMs = 500;
 // resolve redraws the panel; an unsent annotation card is replayed after the reload like a
 // local one.
 const HOSTED_POLL_MS = 4000;
+/** @type {string | null} */
+let hostedLayoutStamp = null;
 async function pollHosted() {
   const again = await followHosted();
   if (again) setTimeout(pollHosted, document.hidden ? HOSTED_POLL_MS * 4 : HOSTED_POLL_MS);
@@ -4704,6 +4710,11 @@ async function followHosted() {
       }
       const revision = parseChatRevision(state.chat_revision);
       if (revision !== null && revision !== chatRevision) syncChat(state.chat || [], revision);
+      // Another editor's measurement, a dismissal or a new version moves the stamp.
+      if (typeof state.layout_stamp === "string" && state.layout_stamp !== hostedLayoutStamp) {
+        hostedLayoutStamp = state.layout_stamp;
+        refreshLayoutWarnings();
+      }
     } else {
       liveEventFailures += 1;
       noteLiveEventsUnreachable();

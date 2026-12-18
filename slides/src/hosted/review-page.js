@@ -157,10 +157,11 @@ export function commentFromPrompt(prompt) {
  * `exports` shows the Export menu, which the page asks the app for (PDF, PowerPoint and GIF).
  * @param {{ deck: { id: string, title: string }, html: string, version: number, you: string,
  *   access: string, canResolve: boolean, canEdit?: boolean, history: boolean,
- *   chat: ReturnType<typeof chatState>, people?: string[], exports?: boolean }} view
+ *   chat: ReturnType<typeof chatState>, people?: string[], exports?: boolean, layout?: any[] }} view
  *   `history` is whether the top bar's History item opens the deck's History page for this person.
  *   `canEdit` is set for a hosted deck whose caller has CAN_EDIT: its page then sends toolbar
  *   changes to the app.
+ *   `layout` is the deck's stored layout warnings, which the page's inbox starts from.
  */
 export function editPage({
   deck,
@@ -174,10 +175,18 @@ export function editPage({
   chat,
   people = [],
   exports = false,
+  layout = [],
 }) {
   const head = extractArtifactHead(html);
   return createChromeHtml(
-    { key: deck.id, file: deck.title, status: "active", chat: chat.chat, chat_revision: chat.chat_revision },
+    {
+      key: deck.id,
+      file: deck.title,
+      status: "active",
+      chat: chat.chat,
+      chat_revision: chat.chat_revision,
+      layout_warnings: layout,
+    },
     {
       layoutGateEnabled: false,
       faviconTag: head.faviconTag,

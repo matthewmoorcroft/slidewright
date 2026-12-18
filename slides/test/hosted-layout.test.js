@@ -13,8 +13,11 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import * as cheerio from "cheerio";
+
 import { createDeckStore, memoryFiles } from "../src/hosted/deck-store.js";
 import { applyOpsProducer, lintHostedDeck, touchedBy } from "../src/hosted/edits.js";
+import { callerFromHeaders, createHostedServer } from "../src/hosted/server.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const SAMPLE = readFileSync(path.join(root, "examples/cleaner-air/deck.html"), "utf8");
@@ -260,4 +263,104 @@ test("removing a deck takes its layout record with it", async () => {
   await store.recordLayout({ caller: EDITOR, id: ID, report: pass(1, [CLIPPED]) });
   await store.removeDeck({ caller: OWNER, deck: ID });
   assert.equal(files.files.get(`decks/${ID}/layout.json`), undefined);
+});
+
+// ---------------------------------------------------------------------------
+// The routes the Edit page calls (in process, no port)
+// ---------------------------------------------------------------------------
+const ORIGIN = "https://review.example.com";
+
+async function served() {
+  const { store } = await adopted();
+  const { handle } = createHostedServer({
+    store,
+    identify: (headers) => callerFromHeaders(headers, ["x-forwarded-email"]),
+    allowedOrigins: [ORIGIN],
+    serverInfo: { name: "test-review", version: "0" },
+  });
+  const as = (caller, extra = {}) => ({ "x-forwarded-email": caller.principal, ...extra });
+  const post = (caller, route, value, extra = {}) =>
+    handle({
+      method: "POST",
+      url: `/api/${ID}/${route}`,
+      headers: as(caller, { "content-type": "application/json", origin: ORIGIN, ...extra }),
+      body: Buffer.from(typeof value === "string" ? value : JSON.stringify(value)),
+    });
+  const get = (caller, url, extra = {}) => handle({ method: "GET", url, headers: as(caller, extra) });
+  const body = (answer) => JSON.parse(answer.body.toString("utf8"));
+  return { store, post, get, body };
+}
+
+test("the page's measurement is accepted from an editor, refused for a viewer, and a stranger finds no such deck", async () => {
+  const { post, body } = await served();
+  const recorded = await post(EDITOR, "layout-diagnostics", pass(1, [CLIPPED]));
+  assert.equal(recorded.status, 200);
+  assert.deepEqual([body(recorded).status, body(recorded).active_count], ["recorded", 1]);
+  assert.equal(body(recorded).warnings[0].title, "Text cut off by its container");
+
+  assert.equal((await post(VIEWER, "layout-diagnostics", pass(1, []))).status, 403);
+  const hidden = await post(STRANGER, "layout-diagnostics", pass(1, []));
+  const missing = await post(EDITOR, "layout-diagnostics", pass(1, []), { "x-forwarded-email": "nobody@example.com" });
+  assert.equal(hidden.status, 404);
+  assert.deepEqual(body(hidden), body(missing), "a hidden deck answers as a missing one");
+});
+
+test("a measurement that names an older version is answered stale, and one from another site is refused", async () => {
+  const { store, post, body } = await served();
+  await publishNewVersion(store);
+  assert.equal(body(await post(EDITOR, "layout-diagnostics", pass(1, [CLIPPED]))).status, "stale");
+  const crossSite = await post(EDITOR, "layout-diagnostics", pass(2, [CLIPPED]), {
+    origin: "https://evil.example.com",
+  });
+  assert.equal(crossSite.status, 403);
+  assert.equal((await check(store)).layout_checked, false);
+});
+
+test("a body that is not a layout report, or is far larger than one, changes nothing", async () => {
+  const { post, store } = await served();
+  assert.equal((await post(EDITOR, "layout-diagnostics", "not json")).status, 400);
+  const big = pass(
+    1,
+    Array.from({ length: 3000 }, (_, i) => ({ ...CLIPPED, selector: `p.${"x".repeat(60)}-${i}` })),
+  );
+  assert.equal((await post(EDITOR, "layout-diagnostics", big)).status, 413);
+  assert.deepEqual(store.layoutWarnings(EDITOR, ID).warnings, []);
+});
+
+test("anyone who can see the deck reads its warnings; only an editor dismisses or queues them", async () => {
+  const { post, get, body, store } = await served();
+  await post(EDITOR, "layout-diagnostics", pass(1, [CLIPPED, OVERFLOW]));
+  const listed = await get(VIEWER, `/api/${ID}/layout-warnings`);
+  assert.equal(listed.status, 200);
+  const [first, second] = body(listed).warnings;
+  assert.equal((await get(STRANGER, `/api/${ID}/layout-warnings`)).status, 404);
+
+  assert.equal((await post(VIEWER, "layout-warnings/dismiss", { id: first.id })).status, 403);
+  assert.equal((await post(VIEWER, "layout-warnings/queue", { ids: [first.id] })).status, 403);
+
+  assert.equal(body(await post(EDITOR, "layout-warnings/dismiss", { id: first.id })).status, "dismissed");
+  const queued = body(await post(EDITOR, "layout-warnings/queue", { ids: [second.id] }));
+  assert.equal(queued.status, "queued");
+  const report = await check(store);
+  assert.deepEqual(
+    report.layout.warnings.map((warning) => [warning.id, warning.repair_requested]),
+    [[second.id, true]],
+    "the dismissed warning is gone and the queued one is a repair request for the agent",
+  );
+});
+
+test("the state the page polls carries a stamp that moves when a measurement lands, and the page's first paint has the warnings", async () => {
+  const { post, get, body } = await served();
+  const before = body(await get(VIEWER, `/api/${ID}/state`)).layout_stamp;
+  await post(EDITOR, "layout-diagnostics", pass(1, [CLIPPED]));
+  const after = body(await get(VIEWER, `/api/${ID}/state`)).layout_stamp;
+  assert.notEqual(before, after);
+  assert.equal(body(await get(VIEWER, `/api/${ID}/state`)).layout_stamp, after, "a read changes nothing");
+
+  const page = await get(VIEWER, `/deck/${ID}/edit`, { accept: "text/html" });
+  const session = JSON.parse(cheerio.load(page.body.toString("utf8"))("#lavish-session").text());
+  assert.deepEqual(
+    session.initialLayoutWarnings.map((warning) => [warning.rule, warning.status]),
+    [["clipped-text", "open"]],
+  );
 });

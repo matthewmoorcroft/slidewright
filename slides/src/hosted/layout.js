@@ -9,11 +9,15 @@
 // at once and each counts its own passes.
 //
 // Everything here is pure: the deck store holds the record and does the writing.
+import crypto from "node:crypto";
+
 import {
   activeLayoutWarningCount,
   applyDiagnosticPass,
   dismissLayoutWarning,
+  hasOutstandingRepairRequest,
   isActiveLayoutWarning,
+  queueLayoutWarnings,
   serializeLayoutWarning,
   viewportClassFor,
 } from "../../../src/layout-warnings.js";
@@ -126,10 +130,45 @@ export function dismissLayout(layout, id, version) {
   return { layout: { ...layout, warnings: result.warnings }, changed: true };
 }
 
-/** What the Edit page's warning inbox reads: the warnings with their display strings. */
+/**
+ * Ask for warnings to be fixed. On the local page this builds a prompt for the person's own agent;
+ * a hosted deck has no such channel, so the request is the warning's own `queued` status, which
+ * `check_deck` reports as `repair_requested` to whichever agent next works on the deck.
+ * @param {LayoutRecord} layout
+ * @param {unknown} ids
+ * @param {{ version: number, at: string }} deck
+ */
+export function queueLayout(layout, ids, { version, at }) {
+  const result = queueLayoutWarnings(layout.warnings, ids, { revision: version, at });
+  if (!result.changed) return { layout, changed: false };
+  return { layout: { ...layout, warnings: result.warnings }, changed: true };
+}
+
+/**
+ * What the Edit page's warning inbox reads: the warnings with their display strings, and a
+ * `stamp` that changes whenever the record does, so a page asking for the deck's state every few
+ * seconds fetches the warnings only when something moved.
+ */
 export function layoutForPage(layout) {
   const warnings = layout.warnings.map(serializeLayoutWarning);
-  return { warnings, revision: Math.max(0, ...Object.values(layout.passes).map((pass) => pass.version)) };
+  return {
+    warnings,
+    revision: Math.max(0, ...Object.values(layout.passes).map((pass) => pass.version)),
+    stamp: layoutStamp(layout),
+  };
+}
+
+/** @type {WeakMap<object, string>} */
+const stamps = new WeakMap();
+
+/** A short name for this state of the record. A record is replaced, never edited, so it caches by identity. */
+export function layoutStamp(layout) {
+  let stamp = stamps.get(layout);
+  if (!stamp) {
+    stamp = crypto.createHash("sha1").update(layoutBytes(layout)).digest("hex").slice(0, 12);
+    stamps.set(layout, stamp);
+  }
+  return stamp;
 }
 
 /**
@@ -150,6 +189,7 @@ export function layoutForCheck(layout, version) {
     .sort((a, b) => a.viewport_class.localeCompare(b.viewport_class));
   const current = passes.filter((pass) => pass.version === version);
   const active = layout.warnings.filter(isActiveLayoutWarning).map(serializeLayoutWarning);
+  const requested = new Set(layout.warnings.filter(hasOutstandingRepairRequest).map((warning) => warning.id));
   const behind = active.filter((warning) => warning.last_seen_revision !== version);
   const note = !passes.length
     ? "No browser has measured this deck yet: open its Edit page in a browser as an editor, then call check_deck again"
@@ -171,6 +211,7 @@ export function layoutForCheck(layout, version) {
         selector: warning.selector,
         viewport: warning.viewport_class,
         last_seen_version: warning.last_seen_revision,
+        ...(requested.has(warning.id) ? { repair_requested: true } : {}),
         ...(warning.last_seen_revision === version ? {} : { measured_before_this_version: true }),
       })),
       ...(behind.length ? { behind_count: behind.length } : {}),

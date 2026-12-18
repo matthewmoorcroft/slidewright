@@ -56,7 +56,9 @@ import {
   layoutForCheck,
   layoutForPage,
   layoutPath,
+  layoutStamp,
   parseLayout,
+  queueLayout,
 } from "./layout.js";
 import { can, describeAccess, mergeGrants, principalKey, withoutGrants } from "./permissions.js";
 import { PreconditionFailed, assertHostedFiles, memoryFiles } from "./files.js";
@@ -873,6 +875,17 @@ export function createDeckStore(files, { now = () => new Date(), maxEvents = COM
     },
 
     /**
+     * The stored warning records, as the Edit page's first paint takes them, and the stamp of the
+     * record they are from.
+     * @param {{ principal: string, groups?: string[] } | null} caller
+     * @param {string} id
+     */
+    layoutRecords(caller, id) {
+      const { layout } = visible(caller, id);
+      return { records: layout.warnings, stamp: layoutStamp(layout) };
+    },
+
+    /**
      * Fold one browser measurement of a deck into its warnings. The page names the version it
      * measured; a pass for any other version is `stale` and changes nothing. Needs CAN_EDIT.
      * @param {{ caller: { principal: string, groups?: string[] } | null, id: string, report: unknown }} request
@@ -889,6 +902,22 @@ export function createDeckStore(files, { now = () => new Date(), maxEvents = COM
           return folded;
         });
         return { status: stale ? "stale" : "recorded", changed: result.changed, ...layoutForPage(entry.layout) };
+      });
+    },
+
+    /**
+     * Ask for layout warnings to be fixed: they are marked queued, which `check_deck` reports as
+     * a repair request. Needs CAN_EDIT.
+     * @param {{ caller: { principal: string, groups?: string[] } | null, id: string, warnings: unknown }} request
+     */
+    queueLayoutWarnings({ caller, id, warnings }) {
+      return serial(async () => {
+        const entry = layoutEditable(caller, id);
+        const at = now().toISOString();
+        const result = await changeLayout(entry, (layout) =>
+          queueLayout(layout, warnings, { version: entry.meta.versions.at(-1).version, at }),
+        );
+        return { status: result.changed ? "queued" : "unchanged", ...layoutForPage(entry.layout) };
       });
     },
 
