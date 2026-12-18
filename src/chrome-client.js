@@ -15,6 +15,7 @@ let hostedVersion = HOSTED ? Number(HOSTED.version) || 0 : 0;
 // Declared up here because replaceArtifactFrame, which resets them, can run during startup.
 let hostedEditing = false;
 let hostedUnsaved = false;
+let hostedNewer = false;
 let hostedNoteText = null;
 const filePath = String(sessionData.file || "");
 const queueStorageKey = "lavish-axi:queued:" + key;
@@ -4632,7 +4633,9 @@ function holdHostedReload() {
   if (!note) return;
   if (hostedNoteText === null) hostedNoteText = note.textContent;
   note.textContent = hostedUnsaved
-    ? "The deck changed, and your text edit was not saved. "
+    ? hostedNewer
+      ? "The deck changed, and your text edit was not saved. "
+      : "Your text edit was not saved. "
     : "Someone changed the deck. This page refreshes when you press Done editing. ";
   if (hostedUnsaved) {
     const refresh = document.createElement("button");
@@ -4650,6 +4653,7 @@ function holdHostedReload() {
 function clearHostedHold() {
   hostedEditing = false;
   hostedUnsaved = false;
+  hostedNewer = false;
   const note = hostedNoteEl();
   if (note && hostedNoteText !== null) note.textContent = hostedNoteText;
   hostedNoteText = null;
@@ -4691,6 +4695,7 @@ async function followHosted() {
       const version = Number(state.version);
       if (Number.isSafeInteger(version) && version !== hostedVersion) {
         if (hostedEditing || hostedUnsaved) {
+          hostedNewer = true;
           holdHostedReload();
         } else {
           hostedVersion = version;

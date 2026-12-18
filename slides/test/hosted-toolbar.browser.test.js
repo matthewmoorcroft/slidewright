@@ -308,7 +308,10 @@ test(
     await press(ben.page, `.ls-slide-tools[data-for="${first}"] [data-ls-op="skip"]`);
     await until(() => versions().length === 4);
     await press(anna.page, editText);
-    assert.match(await until(async () => ((await note()).includes("not saved") ? await note() : "")), /not saved/);
+    assert.match(
+      await until(async () => ((await note()).includes("not saved") ? await note() : "")),
+      /The deck changed, and your text edit was not saved/,
+    );
     assert.equal(await isOld(), true, "the page still shows her refused words");
     assert.equal(versions().length, 4, "a refused text edit saves nothing");
     await anna.page.$eval("#hostedNote button", (button) => button.click());
