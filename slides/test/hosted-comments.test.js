@@ -123,7 +123,7 @@ test("replies join the thread in order; anyone who can view may reply", async ()
   const reply = await store.reply({ caller: OWNER, deck: DECK, comment_id, text: "Done in the next version" });
   assert.match(reply.reply_id, /^r\d+$/);
   await store.reply({ caller: VIEWER, deck: DECK, comment_id, text: "Thanks" });
-  const [thread] = (await store.listComments(VIEWER, { deck: DECK })).comments;
+  const [thread] = (await store.listComments(VIEWER, { deck: DECK, all: true })).comments;
   assert.deepEqual(
     thread.replies.map((r) => [r.author, r.text]),
     [
@@ -136,14 +136,13 @@ test("replies join the thread in order; anyone who can view may reply", async ()
   await rejects(() => store.reply({ caller: VIEWER, deck: DECK, comment_id, text: "" }), /needs some text/);
 });
 
-test("resolve and reopen need CAN_EDIT, change status, and keep who and why", async () => {
+test("resolving needs CAN_EDIT; resolve and reopen change status and keep who and why", async () => {
   const { store } = await publishedStore();
   const { comment_id } = await store.addComment({ caller: VIEWER, deck: DECK, slide: slideA, text: "Fix this" });
   await rejects(
     () => store.resolveComment({ caller: VIEWER, deck: DECK, comment_id }),
     (error) => error.code === "FORBIDDEN" && /CAN_EDIT/.test(error.message),
   );
-  await rejects(() => store.reopenComment({ caller: VIEWER, deck: DECK, comment_id }), /CAN_EDIT/);
 
   const resolved = await store.resolveComment({ caller: EDITOR, deck: DECK, comment_id, note: "Fixed in v2" });
   assert.equal(resolved.status, "resolved");
@@ -151,8 +150,8 @@ test("resolve and reopen need CAN_EDIT, change status, and keep who and why", as
   assert.equal(resolved.resolution.note, "Fixed in v2");
   await rejects(() => store.resolveComment({ caller: OWNER, deck: DECK, comment_id }), /already resolved/);
 
-  assert.equal((await store.listComments(VIEWER, { deck: DECK })).comments.length, 0, "open is the default");
-  const listed = await store.listComments(VIEWER, { deck: DECK, status: "resolved" });
+  assert.equal((await store.listComments(VIEWER, { deck: DECK, all: true })).comments.length, 0, "open is the default");
+  const listed = await store.listComments(VIEWER, { deck: DECK, status: "resolved", all: true });
   assert.equal(listed.comments[0].comment_id, comment_id);
 
   const reopened = await store.reopenComment({ caller: OWNER, deck: DECK, comment_id, note: "Still wrong" });
@@ -273,7 +272,7 @@ test("comments survive a reload, ids are never reused, and a damaged record is s
 
   const reloaded = createDeckStore(files);
   assert.equal(await reloaded.load(), 1);
-  const all = (await reloaded.listComments(OWNER, { deck: DECK, status: "all" })).comments;
+  const all = (await reloaded.listComments(OWNER, { deck: DECK, status: "all", all: true })).comments;
   assert.deepEqual(
     all.map((c) => [c.comment_id, c.status, c.replies.length]),
     [
@@ -295,7 +294,7 @@ test("list_comments filters by status, slide (id or number) and author, and boun
   await store.resolveComment({ caller: OWNER, deck: DECK, comment_id: a1.comment_id });
 
   const texts = async (filter) =>
-    (await store.listComments(OWNER, { deck: DECK, ...filter })).comments.map((c) => c.text);
+    (await store.listComments(OWNER, { deck: DECK, all: true, ...filter })).comments.map((c) => c.text);
   assert.deepEqual(await texts({}), ["A2", "B1"]);
   assert.deepEqual(await texts({ status: "resolved" }), ["A1"]);
   assert.deepEqual(await texts({ status: "all" }), ["A1", "A2", "B1"]);
@@ -306,7 +305,7 @@ test("list_comments filters by status, slide (id or number) and author, and boun
   await rejects(() => store.listComments(OWNER, { deck: DECK, status: "weird" }), /status must be/);
   await rejects(() => store.listComments(OWNER, { deck: DECK, slide: "no-such-slide" }), /No slide/);
 
-  const limited = await store.listComments(OWNER, { deck: DECK, status: "all", limit: 2 });
+  const limited = await store.listComments(OWNER, { deck: DECK, status: "all", limit: 2, all: true });
   assert.equal(limited.comments.length, 2);
   assert.equal(limited.matching, 3);
   assert.equal(limited.truncated, true);
@@ -418,7 +417,7 @@ test("MCP: a comment's author is the caller, whatever the arguments say, and per
 
   const resolved = await tool(handle, OWNER, "resolve_comment", { deck: DECK, comment_id: id, note: "Fixed" });
   assert.equal(resolved.structuredContent.status, "resolved");
-  const listed = await tool(handle, EDITOR, "list_comments", { deck: DECK, status: "all" });
+  const listed = await tool(handle, EDITOR, "list_comments", { deck: DECK, status: "all", all: true });
   assert.equal(listed.structuredContent.comments[0].replies[0].text, "More");
   assert.equal(listed.structuredContent.comments[0].resolution.by, OWNER.principal);
 });

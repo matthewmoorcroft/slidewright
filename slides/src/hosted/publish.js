@@ -490,9 +490,10 @@ const POLL_WAIT_SECONDS = 20;
 
 /**
  * `deck poll` on an adopted deck: wait until a comment nobody has taken up arrives, and return
- * it. A comment an agent has claimed does not wake it again; `--timeout-ms` ends the wait.
+ * it. A comment an agent has claimed does not wake it again; `--timeout-ms` ends the wait. Only
+ * comments for the caller's own agent wake it, unless `--all`.
  * @param {string} deckDir
- * @param {{ "timeout-ms"?: string }} flags
+ * @param {{ "timeout-ms"?: string, all?: boolean }} flags
  */
 export async function runHostedPoll(
   deckDir,
@@ -506,7 +507,7 @@ export async function runHostedPoll(
   if (!Number.isFinite(limit) || limit < 0)
     throw new AxiError("--timeout-ms is a number of milliseconds", "VALIDATION_ERROR");
   const deadline = Date.now() + limit;
-  const base = `/api/decks/${encodeURIComponent(hosted.id)}/comments?status=open`;
+  const base = `/api/decks/${encodeURIComponent(hosted.id)}/comments?status=open${flags.all ? "&all=1" : ""}`;
   for (;;) {
     const remaining = Math.max(0, deadline - Date.now());
     const seconds = Math.min(POLL_WAIT_SECONDS, Math.floor(remaining / 1000));
@@ -524,6 +525,7 @@ export async function runHostedPoll(
           slide_id: comment.slide_id,
           slide_number: comment.slide_number,
           author: comment.author,
+          to: comment.to_label,
           created_at: comment.created_at,
           text: comment.text,
           ...(comment.element ? { element: comment.element } : {}),
@@ -531,7 +533,7 @@ export async function runHostedPoll(
         })),
         ...(comments.length
           ? {
-              next_step: `Take each one up with the app's claim_comment tool${state && state.version !== answer.version ? `; this folder is at version ${state.version} and the app is at ${answer.version}, so run \`${DECK_COMMAND} hosted pull\`` : ""}; change slides with apply_ops or write_slide; then resolve_comment with a note`,
+              next_step: `Take each one up with the app's claim_comment tool (a comment for a colleague's agent, or for a person, shows only with --all)${state && state.version !== answer.version ? `; this folder is at version ${state.version} and the app is at ${answer.version}, so run \`${DECK_COMMAND} hosted pull\`` : ""}; change slides with apply_ops or write_slide; then resolve_comment with a note`,
             }
           : {}),
       };

@@ -335,8 +335,9 @@ Hosted decks (a hosting app holds the deck for review, and can hold its source):
                                    stay; a split deck's slides/ is made again from the pulled
                                    deck.html. With
                                    --id (and --url) it fills an empty folder with someone's deck
-  poll <deck>                      On a hosted deck, wait for a comment nobody has taken up and
-                                   print it; --timeout-ms ends the wait. Take it up with the
+  poll <deck> [--all]              On a hosted deck, wait for a comment for your agent that nobody
+                                   has taken up and print it; --all also shows comments for
+                                   others; --timeout-ms ends the wait. Take it up with the
                                    app's claim_comment tool
   hosted publish <deck> [--url <app>] [--grant <person>=view|edit|manage,…] [--id <id>] [--title "T"]
                                    Upload a review copy of a local deck (deck.html, deck.json,
@@ -369,7 +370,11 @@ Hosted decks (a hosting app holds the deck for review, and can hold its source):
   hosted token --header [--token-command <cmd>]
                                    Run the token command and print {"Authorization":"Bearer …"},
                                    the form a client's headers helper reads
-  Agents work through the app's MCP tools. Reviewers (CAN_VIEW): add_comment, reply. Editors
+  Agents work through the app's MCP tools. Reviewers (CAN_VIEW): add_comment, reply. A comment
+  is for someone (to: @name, for their agent or the person, or nobody; by default your own
+  agent, or the owner's when you cannot edit); list_comments and poll show only yours unless
+  all. Only the addressed person's agent may claim it; assign_comment hands it on and
+  give_to_my_agent takes one for you. Editors
   (CAN_EDIT), in their own agent connected to the same app:
     1. \`poll\` (or list_comments) for open comments; claim_comment the one you take up, so it
        shows as being worked on and signed as your agent. A comment marked flagged was made on

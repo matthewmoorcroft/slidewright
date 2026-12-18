@@ -709,11 +709,50 @@ export function createHostedServer({
         const deckId = decodeURIComponent(commentsRoute[1]);
         const wait = Math.min(Math.max(Number(search.get("wait") ?? 0) || 0, 0), MAX_WAIT_SECONDS);
         const status = search.get("status") ?? "open";
+        const all = search.get("all") === "1";
         if (status === "open" && wait > 0) {
-          return json(200, await store.waitForOpenComments(caller, { deck: deckId, timeoutMs: wait * 1000 }));
+          return json(200, await store.waitForOpenComments(caller, { deck: deckId, timeoutMs: wait * 1000, all }));
         }
-        return json(200, store.listComments(caller, { deck: deckId, status }));
+        return json(200, store.listComments(caller, { deck: deckId, status, all }));
       }
+      if (commentsRoute && method === "POST") {
+        const request = parseJson(body);
+        return json(
+          201,
+          await store.addComment({
+            caller,
+            deck: decodeURIComponent(commentsRoute[1]),
+            slide: request.slide,
+            text: request.text,
+            version: request.version,
+            to: request.to,
+            forWhom: request.for,
+          }),
+        );
+      }
+
+      const assignRoute = /^\/api\/decks\/([^/]+)\/comments\/([^/]+)\/(assign|give-to-my-agent)$/.exec(pathname);
+      if (assignRoute && method === "POST") {
+        const deckId = decodeURIComponent(assignRoute[1]);
+        const commentId = decodeURIComponent(assignRoute[2]);
+        if (assignRoute[3] === "give-to-my-agent") {
+          return json(200, await store.giveToMyAgent({ caller, deck: deckId, comment_id: commentId }));
+        }
+        const request = parseJson(body);
+        return json(
+          200,
+          await store.assignComment({
+            caller,
+            deck: deckId,
+            comment_id: commentId,
+            to: request.to,
+            forWhom: request.for,
+          }),
+        );
+      }
+
+      const peopleRoute = /^\/api\/decks\/([^/]+)\/people$/.exec(pathname);
+      if (peopleRoute && method === "GET") return json(200, store.people(caller, decodeURIComponent(peopleRoute[1])));
 
       const access = /^\/api\/decks\/([^/]+)\/access$/.exec(pathname);
       if (access && method === "GET") return json(200, store.access(caller, decodeURIComponent(access[1])));

@@ -350,7 +350,13 @@ test("a deck on a real folder survives a restart, with its versions and shared f
 test("a comment can be claimed by an agent, shows whose agent has it, and resolving clears the claim", async () => {
   const { store } = await adopted();
   const [a] = slidesOf(store);
-  const comment = await store.addComment({ caller: VIEWER, deck: ID, slide: a.slide_id, text: "Tighten this" });
+  const comment = await store.addComment({
+    caller: VIEWER,
+    deck: ID,
+    slide: a.slide_id,
+    text: "Tighten this",
+    to: "@anna",
+  });
   const claimed = await store.claimComment({
     caller: ANNA,
     deck: ID,
@@ -358,11 +364,11 @@ test("a comment can be claimed by an agent, shows whose agent has it, and resolv
     agent: "Claude Code",
   });
   assert.equal(claimed.claim.signed, "anna@example.com's agent (Claude Code)");
-  const [listed] = store.listComments(VIEWER, { deck: ID, status: "claimed" }).comments;
+  const [listed] = store.listComments(VIEWER, { deck: ID, status: "claimed", all: true }).comments;
   assert.equal(listed.status, "claimed");
   assert.equal(listed.claim.by, "anna@example.com");
   assert.equal(
-    store.listComments(VIEWER, { deck: ID, status: "open" }).comments.length,
+    store.listComments(VIEWER, { deck: ID, status: "open", all: true }).comments.length,
     0,
     "a claimed comment is not open for another agent",
   );
@@ -382,44 +388,52 @@ test("a comment can be claimed by an agent, shows whose agent has it, and resolv
   // A viewer cannot claim at all.
   await assert.rejects(store.claimComment({ caller: VIEWER, deck: ID, comment_id: comment.comment_id }), /CAN_EDIT/);
   await store.resolveComment({ caller: ANNA, deck: ID, comment_id: comment.comment_id, note: "Done" });
-  const [done] = store.listComments(VIEWER, { deck: ID, status: "resolved" }).comments;
+  const [done] = store.listComments(VIEWER, { deck: ID, status: "resolved", all: true }).comments;
   assert.equal(done.claim ?? null, null);
 });
 
-test("a released claim opens the comment again, and a claim that went stale can be taken over", async () => {
+test("a released claim opens the comment again, and a stale claim does not open it to another agent", async () => {
   let at = Date.UTC(2026, 11, 14, 12, 0, 0);
   const files = memoryFiles();
   const store = createDeckStore(files, { now: () => new Date(at) });
   await store.publish({ caller: OWNER, id: ID, files: deckFiles(), grants: GRANTS, adopt: true });
   const [a] = slidesOf(store);
-  const comment = await store.addComment({ caller: VIEWER, deck: ID, slide: a.slide_id, text: "Fix" });
+  const comment = await store.addComment({ caller: VIEWER, deck: ID, slide: a.slide_id, text: "Fix", to: "@anna" });
   await store.claimComment({ caller: ANNA, deck: ID, comment_id: comment.comment_id });
   await store.releaseComment({ caller: ANNA, deck: ID, comment_id: comment.comment_id });
-  assert.equal(store.listComments(VIEWER, { deck: ID, status: "open" }).comments.length, 1);
+  assert.equal(store.listComments(VIEWER, { deck: ID, status: "open", all: true }).comments.length, 1);
   await store.claimComment({ caller: ANNA, deck: ID, comment_id: comment.comment_id });
   await assert.rejects(
     store.claimComment({ caller: BEN, deck: ID, comment_id: comment.comment_id }),
     /anna@example.com/,
   );
   at += 3 * 60 * 60 * 1000;
-  const taken = await store.claimComment({ caller: BEN, deck: ID, comment_id: comment.comment_id });
-  assert.equal(taken.claim.by, "ben@example.com");
+  // A stale claim is no way past the address: the comment is still for Anna's agent, not Ben's.
+  await assert.rejects(
+    store.claimComment({ caller: BEN, deck: ID, comment_id: comment.comment_id }),
+    /for anna@example.com's agent, not for you/,
+  );
+  const retaken = await store.claimComment({ caller: ANNA, deck: ID, comment_id: comment.comment_id });
+  assert.equal(retaken.claim.at, new Date(at).toISOString());
   // A reload from the files finds the same claim.
   const reloaded = createDeckStore(files, { now: () => new Date(at) });
   await reloaded.load();
-  assert.equal(reloaded.listComments(VIEWER, { deck: ID, status: "claimed" }).comments[0].claim.by, "ben@example.com");
+  assert.equal(
+    reloaded.listComments(VIEWER, { deck: ID, status: "claimed", all: true }).comments[0].claim.by,
+    "anna@example.com",
+  );
 });
 
 test("a claimed comment does not wake a waiting poll, and a new open one does", async () => {
   const { store } = await adopted();
   const [a] = slidesOf(store);
-  const first = await store.addComment({ caller: VIEWER, deck: ID, slide: a.slide_id, text: "One" });
+  const first = await store.addComment({ caller: VIEWER, deck: ID, slide: a.slide_id, text: "One", to: "@anna" });
   await store.claimComment({ caller: ANNA, deck: ID, comment_id: first.comment_id });
-  const none = await store.waitForOpenComments(OWNER, { deck: ID, timeoutMs: 120, tickMs: 20 });
+  const none = await store.waitForOpenComments(ANNA, { deck: ID, timeoutMs: 120, tickMs: 20 });
   assert.deepEqual(none.comments, []);
-  const waiting = store.waitForOpenComments(OWNER, { deck: ID, timeoutMs: 3000, tickMs: 20 });
+  const waiting = store.waitForOpenComments(ANNA, { deck: ID, timeoutMs: 3000, tickMs: 20 });
   await new Promise((resolve) => setTimeout(resolve, 60));
-  await store.addComment({ caller: VIEWER, deck: ID, slide: a.slide_id, text: "Two" });
+  await store.addComment({ caller: VIEWER, deck: ID, slide: a.slide_id, text: "Two", to: "@anna" });
   const woken = await waiting;
   assert.deepEqual(
     woken.comments.map((c) => c.text),
@@ -433,7 +447,7 @@ test("a reply written while a poll syncs comment records is held once", async ()
   const files = memoryFiles();
   const { store } = await adopted(files);
   const [a] = slidesOf(store);
-  const comment = await store.addComment({ caller: VIEWER, deck: ID, slide: a.slide_id, text: "Fix" });
+  const comment = await store.addComment({ caller: VIEWER, deck: ID, slide: a.slide_id, text: "Fix", to: "@anna" });
   await store.claimComment({ caller: ANNA, deck: ID, comment_id: comment.comment_id });
   // Hold the reply's writer just after its record file lands, as a slow storage call would.
   /** @type {(value?: unknown) => void} */
@@ -451,12 +465,12 @@ test("a reply written while a poll syncs comment records is held once", async ()
   });
   const replying = store.reply({ caller: ANNA, deck: ID, comment_id: comment.comment_id, text: "On it" });
   await landed;
-  const polling = store.waitForOpenComments(OWNER, { deck: ID, timeoutMs: 150, tickMs: 5, syncMs: 0 });
+  const polling = store.waitForOpenComments(ANNA, { deck: ID, timeoutMs: 150, tickMs: 5, syncMs: 0 });
   await new Promise((resolve) => setTimeout(resolve, 50));
   release();
   await replying;
   await polling;
-  const [thread] = store.listComments(VIEWER, { deck: ID, status: "claimed" }).comments;
+  const [thread] = store.listComments(VIEWER, { deck: ID, status: "claimed", all: true }).comments;
   assert.deepEqual(
     thread.replies.map((r) => r.text),
     ["On it"],
@@ -479,7 +493,7 @@ test("comments stay anchored to slide ids and are flagged when their slide chang
     produce: applyOpsProducer(del),
   });
   const byId = Object.fromEntries(
-    store.listComments(VIEWER, { deck: ID, status: "all" }).comments.map((c) => [c.comment_id, c]),
+    store.listComments(VIEWER, { deck: ID, status: "all", all: true }).comments.map((c) => [c.comment_id, c]),
   );
   assert.equal(byId[onA.comment_id].flagged, true);
   assert.equal(byId[onA.comment_id].anchor.state, "changed");
@@ -553,7 +567,13 @@ test("the agent that holds a claim renews it by claiming again, so work past two
   let at = Date.UTC(2026, 11, 14, 12, 0, 0);
   const store = createDeckStore(memoryFiles(), { now: () => new Date(at) });
   await store.publish({ caller: OWNER, id: ID, files: deckFiles(), grants: GRANTS, adopt: true });
-  const comment = await store.addComment({ caller: VIEWER, deck: ID, slide: slidesOf(store)[0].slide_id, text: "Fix" });
+  const comment = await store.addComment({
+    caller: VIEWER,
+    deck: ID,
+    slide: slidesOf(store)[0].slide_id,
+    text: "Fix",
+    to: "@anna",
+  });
   await store.claimComment({ caller: ANNA, deck: ID, comment_id: comment.comment_id, agent: "Claude Code" });
   at += 90 * 60 * 1000;
   const renewed = await store.claimComment({ caller: ANNA, deck: ID, comment_id: comment.comment_id });
