@@ -2134,3 +2134,9 @@ body.hosted [hidden],
 body.hosted #presenceBanner {
   display: none !important;
 }
+
+.hosted-notice a {
+  color: var(--accent);
+  text-decoration: underline;
+  white-space: nowrap;
+}

@@ -12,6 +12,7 @@ import path from "node:path";
 import { readDeckConfig } from "./deck-config.js";
 import { resolvePack } from "./design-packs.js";
 import { APP_MARK_SVG, APP_NAME } from "./identity.js";
+import { deckUrl } from "./hosted/pages.js";
 import { deckId, deckTitle, isDeckFolder } from "./library.js";
 import { presentWindowClient } from "./present-window-client.js";
 
@@ -84,7 +85,37 @@ export function deckDesignFor(dir) {
 }
 
 /**
- * The deck an open file belongs to, for the top bar: `{ id, title, dir, design }` when the file
+ * The hosting app that holds this folder's deck, from deck.json's `hosted`: `{ url, id }`, or null
+ * for a deck whose source is the folder (or a deck.json that does not read).
+ * @param {string} dir
+ */
+export function deckHostedFor(dir) {
+  try {
+    return readDeckConfig(dir).config.hosted ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** Where the app serves a hosted deck's Edit page. */
+export function hostedEditUrl({ url, id }) {
+  return `${url}${deckUrl(id)}/edit`;
+}
+
+/**
+ * The strip a deck's local Edit page shows when the app holds the deck, or "" for any other deck.
+ * It says where shared comments are made, and that notes typed on this page stay with the person's
+ * own agent: the local server never posts one to the app.
+ * @param {{ hosted?: { url: string, id: string } | null } | null} deck
+ */
+export function hostedNoticeHtml(deck) {
+  if (!deck?.hosted) return "";
+  const href = escapeHtml(hostedEditUrl(deck.hosted));
+  return `<div class="presence-banner hosted-notice" id="hostedNotice" role="note"><span>This deck is held by the app. Notes typed here go only to your own agent. To comment for everyone, use the deck's Edit page in the app.</span> <a class="hosted-notice-link" href="${href}" target="_blank" rel="noopener noreferrer">Open in the app</a></div>`;
+}
+
+/**
+ * The deck an open file belongs to, for the top bar: `{ id, title, dir, design, hosted }` when the file
  * sits in a deck folder (deck.html, deck.review.html, ...), otherwise null.
  * @param {string} file
  */
@@ -92,7 +123,7 @@ export function deckNavContext(file) {
   const dir = path.dirname(path.resolve(String(file || "")));
   if (!isDeckFolder(dir)) return null;
   try {
-    return { id: deckId(dir), title: deckTitle(dir), dir, design: deckDesignFor(dir) };
+    return { id: deckId(dir), title: deckTitle(dir), dir, design: deckDesignFor(dir), hosted: deckHostedFor(dir) };
   } catch {
     return null;
   }
