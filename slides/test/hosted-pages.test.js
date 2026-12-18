@@ -301,7 +301,7 @@ test("a note sent twice lands once, and a whole batch is checked before any of i
 test("a note is anchored to the version it was queued on, even when a newer one is shown when it is sent", async () => {
   const { handle, store } = await fixture();
   const changed = SAMPLE.replace(/(data-slide-id="30d1c167"[^>]*>)/, "$1<p>Edited since</p>");
-  await store.publish({ caller: OWNER, id: DECK, files: deckFiles(changed) });
+  await store.change({ caller: OWNER, deck: DECK, action: "edit", note: "Edited", produce: () => ({ html: changed }) });
   const sentAt2 = (prompts) => postJson(handle, VIEWER, `/api/${DECK}/prompts`, { prompts, version: 2 });
   assert.equal(
     (await sentAt2([note({ hosted_version: 1, prompt_id: "eeeeeeee-2222-3333-4444-555555555555" })])).status,
@@ -383,7 +383,7 @@ test("the page follows the deck: a new version moves the version and the revisio
 
   const changed = SAMPLE.replace(/(data-slide-id="30d1c167"[^>]*>)/, "$1<p>Edited since</p>");
   assert.notEqual(changed, SAMPLE);
-  await store.publish({ caller: OWNER, id: DECK, files: deckFiles(changed) });
+  await store.change({ caller: OWNER, deck: DECK, action: "edit", note: "Edited", produce: () => ({ html: changed }) });
 
   const after = json(await get(handle, VIEWER, `/api/${DECK}/state`, { accept: "application/json" }));
   assert.equal(after.version, 2);
