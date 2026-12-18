@@ -29,8 +29,9 @@ export const artifactTokenFor = (version, sequence = 0) => `h${version}-${sequen
  * @param {string} deckId
  * @param {number} version
  * @param {string} token
- * @param {{ editable?: boolean, deckConfig?: Buffer | null }} [options] `editable` adds the slide
- *   toolbar, with each slide's hash (from `slides`, the store's read of the deck) for the toolbar to send back; `deckConfig` is the deck's deck.json
+ * @param {{ editable?: boolean, deckConfig?: Buffer | null, slides?: Array<{ slide_id: string, hash: string }> }} [options]
+ *   `editable` adds the slide toolbar, with each slide's hash (from `slides`, the store's read of the deck)
+ *   for the toolbar to send back; `deckConfig` is the deck's deck.json
  */
 export function reviewDocument(
   html,

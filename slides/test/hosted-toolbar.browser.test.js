@@ -1,3 +1,4 @@
+/* global window */
 // The slide toolbar on the hosting app's Edit page, in a real headless Chrome against the real
 // hosting server (callers named by the proxy header the browser is told to send). Opt-in:
 //   LAVISH_AXI_BROWSER_E2E=1 node --test slides/test/hosted-toolbar.browser.test.js
@@ -10,6 +11,8 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+
+import * as cheerio from "cheerio";
 
 import { launchBrowser } from "../src/browser.js";
 import { materializeTheme } from "../src/deck-config.js";
@@ -184,33 +187,44 @@ test(
     );
     assert.ok(moving && withSteps, "the deck has a slide with a build, so its motion buttons are live");
 
-    // A slide's Off is one version that sets the slide's own setting, and the page comes back pressed.
+    // The page sets a pressed button itself as soon as its change is answered, so the reload is
+    // told by a mark on the old document: a button read after the mark is gone is the new page's.
+    const reloaded = async (action, selector) => {
+      await frameOf(anna.page).evaluate(() => {
+        /** @type {any} */ (window).oldDocument = true;
+      });
+      await action();
+      return until(async () => {
+        const frame = frameOf(anna.page);
+        const old = await frame?.evaluate(() => /** @type {any} */ (window).oldDocument === true).catch(() => true);
+        if (old !== false) return null;
+        return frame.$eval(selector, (button) => button.getAttribute("aria-pressed")).catch(() => null);
+      });
+    };
+    const caller = { principal: "anna@example.com" };
+    const deckId = "streaming-motion-1234abcd";
+
+    // A slide's Off is one version that sets the slide's own setting; the new page shows it pressed.
     const offButton = `.ls-slide-tools[data-for="${withSteps}"] [data-ls-op="play"][data-play="still"]`;
-    await press(anna.page, offButton);
-    await until(() => versions().length === 2);
+    assert.equal(await anna.frame.$eval(offButton, (button) => button.getAttribute("aria-pressed")), "false");
+    const slidePressed = await reloaded(async () => {
+      await press(anna.page, offButton);
+      await until(() => versions().length === 2);
+    }, offButton);
     assert.deepEqual([versions()[0].author, versions()[0].action], ["anna@example.com", "toolbar"]);
-    assert.match(versions()[0].note, /motion|play|off/i);
-    const pressed = await until(() =>
-      frameOf(anna.page)
-        ?.$eval(offButton, (button) => button.getAttribute("aria-pressed"))
-        .catch(() => null),
-    );
-    assert.equal(pressed, "true", "the reloaded page shows the slide's Off pressed");
+    const stored = cheerio.load(store.workingCopy(caller, deckId).html);
+    assert.equal(stored(`.slide[data-slide-id="${withSteps}"]`).attr("data-play"), "still");
+    assert.equal(slidePressed, "true", "the reloaded page shows the slide's Off pressed");
 
     // The deck's switch is deck.json's motion.enabled, written as one version.
-    await press(anna.page, '#ls-deck-motion [data-ls-op="deck-motion"][data-enabled="false"]');
-    await until(() => versions().length === 3);
-    const config = JSON.parse(
-      (await store.readFile({ principal: "anna@example.com" }, "streaming-motion-1234abcd", "deck.json")).toString(
-        "utf8",
-      ),
-    );
+    const deckOff = '#ls-deck-motion [data-ls-op="deck-motion"][data-enabled="false"]';
+    assert.equal(await frameOf(anna.page).$eval(deckOff, (button) => button.getAttribute("aria-pressed")), "false");
+    const deckPressed = await reloaded(async () => {
+      await press(anna.page, deckOff);
+      await until(() => versions().length === 3);
+    }, deckOff);
+    const config = JSON.parse((await store.readFile(caller, deckId, "deck.json")).toString("utf8"));
     assert.equal(config.motion.enabled, false);
-    const deckPressed = await until(() =>
-      frameOf(anna.page)
-        ?.$eval('#ls-deck-motion [data-enabled="false"]', (button) => button.getAttribute("aria-pressed"))
-        .catch(() => null),
-    );
     assert.equal(deckPressed, "true", "the reloaded page shows Deck motion Off pressed");
   },
 );
