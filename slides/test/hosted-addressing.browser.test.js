@@ -48,7 +48,10 @@ test(
       caller: OWNER,
       id: DECK,
       files: collectDeckFiles(folder).files,
-      grants: [{ principal: "editor@example.com", level: "CAN_EDIT" }],
+      grants: [
+        { principal: "editor@example.com", level: "CAN_EDIT" },
+        { principal: "viewer@example.com", level: "CAN_VIEW" },
+      ],
     });
     const port = 20_000 + ((process.pid + 7) % 20_000);
     const app = createHostedServer({
@@ -86,7 +89,12 @@ test(
     const suggestions = await frame.$$eval("pierce/#lavish-to-people option", (nodes) =>
       nodes.map((node) => /** @type {HTMLOptionElement} */ (node).value),
     );
-    assert.deepEqual(suggestions, ["nobody", "@owner@example.com", "@editor@example.com"]);
+    assert.deepEqual(suggestions, ["nobody", "@owner@example.com", "@editor@example.com", "@viewer@example.com"]);
+    assert.equal(
+      await frame.$eval("pierce/.lavish-to", (input) => input.placeholder),
+      "your agent (default)",
+      "an editor's blank To goes to their own agent",
+    );
     assert.equal(await frame.$eval("pierce/.lavish-for", (select) => select.disabled), true, "no one named yet");
     await frame.click("pierce/.lavish-to");
     await owner.keyboard.type("@editor@example.com");
@@ -131,5 +139,23 @@ test(
       person: "owner@example.com",
       for: "agent",
     });
+
+    // A viewer cannot edit, so their blank To reaches the owner's agent, and the card says so.
+    const viewer = await open("viewer@example.com");
+    const viewerFrame = await until(() => viewer.frames().find((candidate) => candidate.url().includes("/artifact/")));
+    await viewerFrame.waitForSelector("h1");
+    await viewerFrame.click("h1");
+    await viewerFrame.waitForSelector("pierce/.lavish-to");
+    assert.equal(
+      await viewerFrame.$eval("pierce/.lavish-to", (input) => input.placeholder),
+      "the owner's agent (default)",
+    );
+
+    // A resolved comment shows the version its fix made.
+    const [handed] = store.listComments(OWNER, { deck: DECK }).comments;
+    await store.resolveComment({ caller: OWNER, deck: DECK, comment_id: handed.comment_id, version: 1 });
+    const reloaded = await open(OWNER.principal);
+    const note = await until(() => reloaded.$eval("#chatLog .hosted-note", (node) => node.textContent).catch(() => ""));
+    assert.match(note, /Resolved by owner@example\.com .*, fixed in version 1/);
   },
 );

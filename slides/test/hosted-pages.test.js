@@ -718,5 +718,9 @@ test("the Edit page and its annotation script carry the people the deck names, f
   ]);
   const sdk = text(await get(handle, VIEWER, `/sdk.js?key=${DECK}&artifact_revision=1&artifact_load_token=h1-7`));
   assert.match(sdk, /"people":\["owner@example\.com","editor@example\.com","viewer@example\.com"\]/);
+  // The card's placeholder says whose agent a blank To reaches, which depends on the caller's edit level.
+  assert.match(sdk, /"canEdit":false/);
+  const asEditor = text(await get(handle, EDITOR, `/sdk.js?key=${DECK}&artifact_revision=1&artifact_load_token=h1-7`));
+  assert.match(asEditor, /"canEdit":true/);
   assert.match(text(await get(handle, VIEWER, "/chrome-client.js")), /give-to-my-agent/);
 });
