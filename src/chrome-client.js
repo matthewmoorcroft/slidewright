@@ -117,6 +117,17 @@ const frame = /** @type {HTMLIFrameElement} */ (document.getElementById("artifac
 const panelScroll = /** @type {HTMLDivElement} */ (document.getElementById("panelScroll"));
 const queuedLog = /** @type {HTMLDivElement} */ (document.getElementById("queuedLog"));
 const chatLog = /** @type {HTMLDivElement} */ (document.getElementById("chatLog"));
+if (HOSTED && Array.isArray(HOSTED.people)) {
+  // The people a deck names, offered while typing the @name to hand a comment on to.
+  const list = document.createElement("datalist");
+  list.id = "hosted-people";
+  for (const person of HOSTED.people) {
+    const option = document.createElement("option");
+    option.value = "@" + String(person);
+    list.appendChild(option);
+  }
+  document.body.appendChild(list);
+}
 const chatComposer = /** @type {HTMLDivElement} */ (document.getElementById("chatComposer"));
 const chatInput = /** @type {HTMLTextAreaElement} */ (document.getElementById("chatInput"));
 const chatAttachments = /** @type {HTMLDivElement} */ (document.getElementById("chatAttachments"));
@@ -914,6 +925,7 @@ function hostedThreadHtml(entry) {
       escapeHtml(thread.resolution.by) +
       " " +
       hostedTimeHtml(thread.resolution.at) +
+      (thread.resolution.version ? ", fixed in version " + escapeHtml(thread.resolution.version) : "") +
       (thread.resolution.note ? ": " + escapeHtml(thread.resolution.note) : "") +
       "</div>"
     : "";
@@ -945,6 +957,8 @@ function hostedThreadHtml(entry) {
     escapeHtml(thread.status) +
     '">' +
     escapeHtml(thread.status) +
+    '</span> <span class="hosted-to">' +
+    escapeHtml(thread.to_label ? "for " + thread.to_label : "for nobody") +
     "</span></div>" +
     flag +
     anchorHtml(entry.anchor) +
@@ -954,7 +968,15 @@ function hostedThreadHtml(entry) {
     resolution +
     '<div class="hosted-actions"><button class="hosted-action" type="button" data-hosted-act="reply-open">Reply</button>' +
     toggle +
-    '</div><form class="hosted-reply-form" data-comment="' +
+    (thread.can_give
+      ? '<button class="hosted-action" type="button" data-hosted-act="give-to-my-agent">Give to my agent</button>'
+      : "") +
+    (thread.can_hand_on
+      ? '<button class="hosted-action" type="button" data-hosted-act="assign-open">Hand on</button>'
+      : "") +
+    '</div><form class="hosted-assign-form" data-comment="' +
+    id +
+    '" hidden><div class="hosted-assign-fields"><input name="to" type="text" maxlength="300" list="hosted-people" autocomplete="off" aria-label="Hand on to" placeholder="@name" required><select name="for" aria-label="Addressed to"><option value="agent">agent</option><option value="person">person</option></select></div><div class="hosted-reply-buttons"><button class="button" type="submit">Hand on</button><button class="hosted-action" type="button" data-hosted-act="assign-cancel">Cancel</button></div></form><form class="hosted-reply-form" data-comment="' +
     id +
     '" hidden><textarea rows="2" maxlength="4000" aria-label="Reply" required></textarea><div class="hosted-reply-buttons"><button class="button" type="submit">Send reply</button><button class="hosted-action" type="button" data-hosted-act="reply-cancel">Cancel</button></div></form>'
   );
@@ -4647,6 +4669,16 @@ chatLog.addEventListener("click", (event) => {
     form.querySelector("textarea")?.focus();
   } else if (act === "reply-cancel" && form) {
     form.hidden = true;
+  } else if (act === "assign-open" || act === "assign-cancel") {
+    const assign = /** @type {HTMLFormElement | null} */ (bubble.querySelector(".hosted-assign-form"));
+    if (assign) assign.hidden = act === "assign-cancel";
+    if (act === "assign-open") assign?.querySelector("input")?.focus();
+  } else if (act === "give-to-my-agent") {
+    const control = /** @type {HTMLButtonElement} */ (/** @type {unknown} */ (button));
+    control.disabled = true;
+    hostedAction("/comments/" + encodeURIComponent(comment) + "/give-to-my-agent", {}).finally(() => {
+      control.disabled = false;
+    });
   } else if (act === "resolve" || act === "reopen") {
     const control = /** @type {HTMLButtonElement} */ (/** @type {unknown} */ (button));
     control.disabled = true;
@@ -4660,6 +4692,20 @@ chatLog.addEventListener("submit", (event) => {
   if (!HOSTED) return;
   event.preventDefault();
   const form = /** @type {HTMLFormElement} */ (event.target);
+  if (form.classList.contains("hosted-assign-form")) {
+    const to = /** @type {HTMLInputElement} */ (form.elements.namedItem("to")).value.trim();
+    const forWhom = /** @type {HTMLSelectElement} */ (form.elements.namedItem("for")).value;
+    if (!to) return;
+    const handOn = /** @type {HTMLButtonElement} */ (form.querySelector('button[type="submit"]'));
+    handOn.disabled = true;
+    hostedAction("/comments/" + encodeURIComponent(String(form.dataset.comment)) + "/assign", {
+      to,
+      for: forWhom,
+    }).finally(() => {
+      handOn.disabled = false;
+    });
+    return;
+  }
   const area = /** @type {HTMLTextAreaElement} */ (form.querySelector("textarea"));
   const text = area.value.trim();
   if (!text) return;

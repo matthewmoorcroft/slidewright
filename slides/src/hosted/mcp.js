@@ -17,6 +17,11 @@ const INSTRUCTIONS = [
   "To review: call list_decks, then list_slides for a deck's slides, then read_slide for one slide's",
   "text and speaker notes (include_html only when you need the markup). Leave your feedback with",
   "add_comment (one slide per comment; it is signed with your name) and answer others with reply.",
+  "Every comment is for someone (its to): a person to read it, or that person's agent to act on it, or nobody.",
+  "Name them with to (@name or an address) and for (agent, the default, or person); with no to, a comment is for your own",
+  "agent, or the owner's when you cannot edit. list_comments and the poll show only the comments for you unless you pass all.",
+  "Only the addressed person's agent may claim a comment; assign_comment hands one to someone else,",
+  "and give_to_my_agent takes one meant for you, or for nobody, to your own agent.",
   "Comments are never deleted while the deck exists. list_comments shows them with a status of open, claimed (an agent is working on it, signed in claim) or resolved; one marked",
   "flagged was made on a slide that has since been deleted or changed, so check it against the slide",
   "as it is now (anchor.state says which, and since_version when).",
@@ -25,13 +30,13 @@ const INSTRUCTIONS = [
   "worked on and signed as your agent; read_deck for the slides and their hashes; change them with",
   "apply_ops (move, delete, duplicate, skip, play, text edits, the motion switch) or write_slide (a",
   "slide's new markup), passing in base the hash you read for every slide you touch; then",
-  "resolve_comment, with a short note saying what you did. A change is refused only when a slide it",
+  "resolve_comment, with a short note saying what you did (it links the version your change made). A change is refused only when a slide it",
   "touches changed since you read it, so read that slide again and repeat the change if it still",
   "applies; edits to other slides never collide. Every change is a new version with your name, the",
   "time, the slides touched and a note (list_versions); restore_version goes back, as a new version.",
   "check_deck runs the deck's lint; layout measurements need Chrome, on your own computer after",
   "`slidewright deck hosted pull`. release_comment gives a claim up; reopen_comment puts a resolved",
-  "comment back if the fix was not right.",
+  "comment back if the fix was not right (the person who wrote the comment may reopen it too).",
   "If you manage the deck (CAN_MANAGE), who_has_access lists who holds what and share_deck gives, changes",
   "or takes away access for people and groups, or opens the deck to everyone who can open the app;",
   "a change applies from the very next request.",
@@ -39,6 +44,19 @@ const INSTRUCTIONS = [
 
 const DECK_ARG = { type: "string", description: "The deck id from list_decks" };
 const COMMENT_ARG = { type: "string", description: "A comment id from list_comments, such as c3" };
+
+const TO_ARGS = {
+  to: {
+    type: "string",
+    description:
+      "Who the comment is for: @name (the part before the @ of someone the deck names), an e-mail address, or nobody. Default: your own agent, or the owner's when you cannot edit",
+  },
+  for: {
+    type: "string",
+    enum: ["agent", "person"],
+    description: "With to: their agent, to act on it (default), or the person themselves, to read it",
+  },
+};
 
 export const MCP_TOOLS = [
   {
@@ -81,6 +99,7 @@ export const MCP_TOOLS = [
         slide: { type: "string", description: "A slide id from list_slides, or a 1-based slide number" },
         text: { type: "string", description: `Your comment, up to ${COMMENT_LIMITS.maxTextChars} characters` },
         version: { type: "integer", description: "The deck version you read (default: the newest)" },
+        ...TO_ARGS,
       },
       required: ["deck", "slide", "text"],
       additionalProperties: false,
@@ -101,7 +120,7 @@ export const MCP_TOOLS = [
   {
     name: "list_comments",
     description:
-      "List a deck's comments, oldest first, with their replies. Filter by status (open, meaning nobody has taken it up, by default; claimed; resolved; or all), slide (id or number) and author. A comment with flagged true was made on a slide that has since been deleted or changed; anchor says which.",
+      "List the comments for you on a deck (to read, or for your agent), oldest first, with their replies and who each is for; all true lists every comment. Filter by status (open, meaning nobody has taken it up, by default; claimed; resolved; or all), slide (id or number) and author. A comment with flagged true was made on a slide that has since been deleted or changed; anchor says which.",
     inputSchema: {
       type: "object",
       properties: {
@@ -109,6 +128,7 @@ export const MCP_TOOLS = [
         status: { type: "string", enum: COMMENT_STATUSES, description: "open (default), resolved or all" },
         slide: { type: "string", description: "Only comments on this slide id or number" },
         author: { type: "string", description: "Only comments written by this person's e-mail address" },
+        all: { type: "boolean", description: "Every comment, not only those for you" },
         limit: { type: "integer", description: `At most this many (default ${COMMENT_LIMITS.listDefault})` },
       },
       required: ["deck"],
@@ -119,10 +139,18 @@ export const MCP_TOOLS = [
   {
     name: "resolve_comment",
     description:
-      "Mark an open comment resolved, with an optional short note saying what was done (needs CAN_EDIT, the deck owner's side). The comment is kept.",
+      "Mark an open comment resolved, with an optional short note saying what was done, and the version the fix made (needs CAN_EDIT). The comment is kept; its writer can reopen it.",
     inputSchema: {
       type: "object",
-      properties: { deck: DECK_ARG, comment_id: COMMENT_ARG, note: { type: "string" } },
+      properties: {
+        deck: DECK_ARG,
+        comment_id: COMMENT_ARG,
+        note: { type: "string" },
+        version: {
+          type: "integer",
+          description: "The version your fix made (default: the newest you published since taking the comment up)",
+        },
+      },
       required: ["deck", "comment_id"],
       additionalProperties: false,
     },
@@ -130,7 +158,8 @@ export const MCP_TOOLS = [
   },
   {
     name: "reopen_comment",
-    description: "Open a resolved comment again, with an optional note (needs CAN_EDIT).",
+    description:
+      "Open a resolved comment again, with an optional note (needs CAN_EDIT, or being the person who wrote the comment).",
     inputSchema: {
       type: "object",
       properties: { deck: DECK_ARG, comment_id: COMMENT_ARG, note: { type: "string" } },
@@ -234,7 +263,7 @@ export const MCP_TOOLS = [
   {
     name: "claim_comment",
     description:
-      "Take an open comment up before you work on it (needs CAN_EDIT): it shows as being worked on, signed with whose agent took it. Refused while another person's agent holds it. resolve_comment finishes it, release_comment gives it up.",
+      "Take an open comment up before you work on it (needs CAN_EDIT): it shows as being worked on, signed with whose agent took it. Refused unless the comment is for your agent, and while another person's agent holds it. resolve_comment finishes it, release_comment gives it up.",
     inputSchema: {
       type: "object",
       properties: {
@@ -248,9 +277,33 @@ export const MCP_TOOLS = [
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
   },
   {
+    name: "assign_comment",
+    description:
+      "Hand an open or claimed comment to someone else: to is @name or an address (or nobody), for is their agent (default) or the person. The comment starts again as open for them. Its writer, its addressee, the agent holding it and a manager may do this.",
+    inputSchema: {
+      type: "object",
+      properties: { deck: DECK_ARG, comment_id: COMMENT_ARG, to: TO_ARGS.to, for: TO_ARGS.for },
+      required: ["deck", "comment_id", "to"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+  },
+  {
+    name: "give_to_my_agent",
+    description:
+      "Make a comment meant for you, or for nobody, one for your own agent, which can then claim it (needs CAN_EDIT).",
+    inputSchema: {
+      type: "object",
+      properties: { deck: DECK_ARG, comment_id: COMMENT_ARG },
+      required: ["deck", "comment_id"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+  },
+  {
     name: "release_comment",
     description:
-      "Give up a claim, so the comment is open for any agent again (needs CAN_EDIT; the agent that holds it, or a manager).",
+      "Give up a claim, so the comment is open again for the agent it is addressed to (needs CAN_EDIT; the agent that holds it, or a manager).",
     inputSchema: {
       type: "object",
       properties: { deck: DECK_ARG, comment_id: COMMENT_ARG },
@@ -442,7 +495,18 @@ function toolHandlers(store) {
       return store.changeAccess({ caller, deck: args.deck, grants, revoke, open });
     },
     add_comment: (caller, args) =>
-      store.addComment({ caller, deck: args.deck, slide: args.slide, text: args.text, version: args.version }),
+      store.addComment({
+        caller,
+        deck: args.deck,
+        slide: args.slide,
+        text: args.text,
+        version: args.version,
+        to: args.to,
+        forWhom: args.for,
+      }),
+    assign_comment: (caller, args) =>
+      store.assignComment({ caller, deck: args.deck, comment_id: args.comment_id, to: args.to, forWhom: args.for }),
+    give_to_my_agent: (caller, args) => store.giveToMyAgent({ caller, deck: args.deck, comment_id: args.comment_id }),
     reply: (caller, args) => store.reply({ caller, deck: args.deck, comment_id: args.comment_id, text: args.text }),
     list_comments: (caller, args) =>
       store.listComments(caller, {
@@ -451,9 +515,16 @@ function toolHandlers(store) {
         slide: args.slide,
         author: args.author,
         limit: args.limit,
+        all: args.all === true,
       }),
     resolve_comment: (caller, args) =>
-      store.resolveComment({ caller, deck: args.deck, comment_id: args.comment_id, note: args.note }),
+      store.resolveComment({
+        caller,
+        deck: args.deck,
+        comment_id: args.comment_id,
+        note: args.note,
+        version: args.version,
+      }),
     reopen_comment: (caller, args) =>
       store.reopenComment({ caller, deck: args.deck, comment_id: args.comment_id, note: args.note }),
   };

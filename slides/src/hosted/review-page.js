@@ -44,9 +44,9 @@ export function reviewDocument(html, deckId, version, token) {
  * The comment threads as the chrome's transcript: one entry per comment, oldest first, each with
  * the thread's replies, its resolution, whose agent has claimed it and where its slide stands now. The revision rises with
  * every comment event and every version, so the page redraws exactly when something changed.
- * @param {{ threads: any[], version: number, records: number, you: string, canResolve: boolean }} view
+ * @param {{ threads: any[], version: number, records: number, you: string, canResolve: boolean, canManage?: boolean }} view
  */
-export function chatState({ threads, version, records, you, canResolve }) {
+export function chatState({ threads, version, records, you, canResolve, canManage = false }) {
   const mine = (author) => String(author).toLowerCase() === String(you).toLowerCase();
   const chat = threads.map((thread) => {
     const entry = {
@@ -67,6 +67,19 @@ export function chatState({ threads, version, records, you, canResolve }) {
         replies: thread.replies,
         resolution: thread.resolution,
         claim: thread.claim ? { signed: thread.claim.signed, at: thread.claim.at } : null,
+        to_label: thread.to_label,
+        // Who may hand a comment on, and who may take one to their own agent, as the store rules
+        // (deck-store.js assignComment, giveToMyAgent): the buttons show only what would be accepted.
+        can_give:
+          canResolve &&
+          thread.status !== "resolved" &&
+          (!thread.to || (mine(thread.to.person) && thread.to.for === "person")),
+        can_hand_on:
+          thread.status !== "resolved" &&
+          (mine(thread.author) ||
+            canManage ||
+            Boolean(thread.to && mine(thread.to.person)) ||
+            Boolean(thread.claim && mine(thread.claim.by))),
       },
     };
     if (thread.client_id) entry.prompt_id = thread.client_id;
@@ -83,7 +96,7 @@ export function chatState({ threads, version, records, you, canResolve }) {
  * a note with no slide, a freeform message
  * or a whiteboard or layout note has nowhere on a deck to stand and is refused.
  * @param {any} prompt
- * @returns {{ slide: string, text: string, element: object | undefined, client_id: string | undefined, version: number | undefined }}
+ * @returns {{ slide: string, text: string, element: object | undefined, client_id: string | undefined, version: number | undefined, to: string | undefined, forWhom: string | undefined }}
  */
 export function commentFromPrompt(prompt) {
   const refuse = (message) => new AxiError(message, "VALIDATION_ERROR");
@@ -105,6 +118,12 @@ export function commentFromPrompt(prompt) {
     element: entry?.anchor,
     client_id: entry?.prompt_id,
     version: Number.isSafeInteger(prompt.hosted_version) ? prompt.hosted_version : undefined,
+    // Who the comment is for, from the card's To field; the store checks it names someone with access.
+    to:
+      typeof prompt.hosted_to === "string" && prompt.hosted_to.trim()
+        ? prompt.hosted_to.trim().slice(0, 300)
+        : undefined,
+    forWhom: typeof prompt.hosted_for === "string" ? prompt.hosted_for : undefined,
   };
 }
 
@@ -112,10 +131,11 @@ export function commentFromPrompt(prompt) {
  * The chrome page for a deck. `chat` is the first paint of the Conversation panel; the page then
  * follows the deck through its state route.
  * @param {{ deck: { id: string, title: string }, html: string, version: number, you: string,
- *   access: string, canResolve: boolean, history: boolean, chat: ReturnType<typeof chatState> }} view
+ *   access: string, canResolve: boolean, history: boolean, chat: ReturnType<typeof chatState>,
+ *   people?: string[] }} view
  *   `history` is whether the top bar's History item opens the deck's History page for this person.
  */
-export function editPage({ deck, html, version, you, access, canResolve, history, chat }) {
+export function editPage({ deck, html, version, you, access, canResolve, history, chat, people = [] }) {
   const head = extractArtifactHead(html);
   return createChromeHtml(
     { key: deck.id, file: deck.title, status: "active", chat: chat.chat, chat_revision: chat.chat_revision },
@@ -133,6 +153,7 @@ export function editPage({ deck, html, version, you, access, canResolve, history
         version,
         canResolve,
         history,
+        people,
         stateUrl: `/api/${encodeURIComponent(deck.id)}/state`,
       },
     },

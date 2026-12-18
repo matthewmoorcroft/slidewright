@@ -32,10 +32,16 @@ import {
   cleanElement,
   cleanText,
   describeThread,
+  effectiveTo,
   eventPath,
   eventSeqOf,
   foldThreads,
+  isFor,
+  isForAgentOf,
+  knownPeople,
   parseEvent,
+  parseTo,
+  toLabel,
   versionSlides,
   writtenBy,
 } from "./comments.js";
@@ -314,6 +320,63 @@ export function createDeckStore(files, { now = () => new Date(), maxEvents = COM
     );
   }
 
+  /**
+   * Who a comment is for when its writer names no one: the writer's own agent when they can edit
+   * the deck, otherwise the deck owner's, so a viewer's comment still reaches an agent that may act.
+   */
+  function defaultTo(entry, caller) {
+    const person = can(caller, entry.meta, "resolve") ? caller.principal : entry.meta.owner;
+    return { person: principalKey(person), for: "agent" };
+  }
+
+  /** Why a comment is not the caller's to act on, naming who it is for. */
+  function notYours(thread, entry) {
+    const to = effectiveTo(thread, entry.meta);
+    const who = toLabel(to);
+    if (!to) return `Comment ${thread.comment_id} is for nobody; its writer or a manager can give it to someone`;
+    return to.for === "person"
+      ? `Comment ${thread.comment_id} is for ${who} to read; ${who} can give it to their agent`
+      : `Comment ${thread.comment_id} is for ${who}, not for you`;
+  }
+
+  /** Whether the caller may hand a thread on: its addressee, the holder of its claim, its writer or a manager. */
+  function mayHandle(entry, thread, caller) {
+    return (
+      isFor(thread, entry.meta, caller.principal) ||
+      (thread.claim && writtenBy({ author: thread.claim.by }, caller.principal)) ||
+      writtenBy(thread, caller.principal) ||
+      can(caller, entry.meta, "manage")
+    );
+  }
+
+  /** The newest version the resolver made since the comment was taken up (or written), or undefined. */
+  function fixVersionOf(entry, thread, caller, explicit) {
+    const latest = entry.meta.versions.at(-1).version;
+    if (explicit !== undefined && explicit !== null) {
+      const wanted = Number(explicit);
+      if (!Number.isInteger(wanted) || wanted < 1 || wanted > latest) {
+        throw new AxiError(`No version ${explicit}; this deck is at version ${latest}`, "VALIDATION_ERROR");
+      }
+      if (wanted < thread.version) {
+        throw new AxiError(
+          `Comment ${thread.comment_id} was made on version ${thread.version}; a fix cannot be version ${wanted}`,
+          "VALIDATION_ERROR",
+        );
+      }
+      return wanted;
+    }
+    const since = Date.parse(thread.claim?.at ?? thread.created_at);
+    const made = entry.meta.versions
+      .filter(
+        (version) =>
+          version.version > thread.version &&
+          principalKey(version.published_by) === principalKey(caller.principal) &&
+          Date.parse(version.published_at) >= since,
+      )
+      .at(-1);
+    return made?.version;
+  }
+
   /** The slide a comment names, as it was in the version being commented on. */
   function slideInVersion(entry, version, key) {
     const wanted = String(key ?? "").trim();
@@ -428,9 +491,9 @@ export function createDeckStore(files, { now = () => new Date(), maxEvents = COM
    * identity (`sent`), or the fields to write. Writes nothing.
    * @param {any} entry
    * @param {{ principal: string }} caller
-   * @param {{ slide: string, text: string, version?: number | string, element?: object, client_id?: string }} note
+   * @param {{ slide: string, text: string, version?: number | string, element?: object, client_id?: string, to?: string, forWhom?: string }} note
    */
-  function prepareComment(entry, caller, { slide, text, version, element, client_id: clientId }) {
+  function prepareComment(entry, caller, { slide, text, version, element, client_id: clientId, to, forWhom }) {
     const identity = cleanClientId(clientId);
     if (identity) {
       const sent = [...threadsOf(entry).values()].find(
@@ -446,11 +509,13 @@ export function createDeckStore(files, { now = () => new Date(), maxEvents = COM
     }
     const target = slideInVersion(entry, anchored, slide);
     const place = cleanElement(element);
+    const addressee = to === undefined || to === null ? defaultTo(entry, caller) : parseTo(entry.meta, to, forWhom);
     return {
       fields: {
         ...target,
         version: anchored,
         text: clean,
+        to: addressee,
         ...(place ? { element: place } : {}),
         ...(identity ? { client_id: identity } : {}),
       },
@@ -918,8 +983,10 @@ export function createDeckStore(files, { now = () => new Date(), maxEvents = COM
      * names the one the commenter read). Needs CAN_VIEW.
      * `element` names what on the slide the comment is about (see `cleanElement`). `client_id` is
      * the Edit page's identity for the note: sending the same one again returns the comment it
-     * already made, so a note whose answer was lost is never posted twice.
-     * @param {{ caller: { principal: string } | null, deck: string, slide: string, text: string, version?: number | string, element?: object, client_id?: string }} request
+     * already made, so a note whose answer was lost is never posted twice. `to` (@name, an
+     * address or nobody) and `forWhom` (`agent`, the default, or `person`) say who it is for;
+     * without `to` it is for the writer's own agent, or the owner's when the writer cannot edit.
+     * @param {{ caller: { principal: string } | null, deck: string, slide: string, text: string, version?: number | string, element?: object, client_id?: string, to?: string, forWhom?: string }} request
      */
     addComment({ caller, deck, ...note }) {
       return serial(async () => {
@@ -933,7 +1000,7 @@ export function createDeckStore(files, { now = () => new Date(), maxEvents = COM
      * Several comments at once, as the Edit page sends the notes it queued. Every note is checked
      * (text, version, slide) before the first is written, so a note that cannot be taken leaves
      * nothing of its batch behind. Needs CAN_VIEW. Returns the comments in order.
-     * @param {{ caller: { principal: string } | null, deck: string, notes: Array<{ slide: string, text: string, version?: number | string, element?: object, client_id?: string }> }} request
+     * @param {{ caller: { principal: string } | null, deck: string, notes: Array<{ slide: string, text: string, version?: number | string, element?: object, client_id?: string, to?: string, forWhom?: string }> }} request
      */
     addComments({ caller, deck, notes }) {
       return serial(async () => {
@@ -976,10 +1043,11 @@ export function createDeckStore(files, { now = () => new Date(), maxEvents = COM
     },
 
     /**
-     * Mark an open comment resolved, with an optional note. Needs CAN_EDIT.
-     * @param {{ caller: { principal: string } | null, deck: string, comment_id: string, note?: string }} request
+     * Mark an open comment resolved, with an optional note, linking the version the fix made: the
+     * newest one the resolver published since taking it up, or `version` when given. Needs CAN_EDIT.
+     * @param {{ caller: { principal: string } | null, deck: string, comment_id: string, note?: string, version?: number | string }} request
      */
-    resolveComment({ caller, deck, comment_id: commentId, note }) {
+    resolveComment({ caller, deck, comment_id: commentId, note, version }) {
       return serial(async () => {
         const entry = commentable(caller, deck, "resolve");
         const thread = threadOf(entry, commentId);
@@ -987,7 +1055,12 @@ export function createDeckStore(files, { now = () => new Date(), maxEvents = COM
           throw new AxiError(`Comment ${thread.comment_id} is already resolved`, "VALIDATION_ERROR");
         refuseOthersClaim(entry, thread, caller);
         const text = cleanText(note, { optional: true });
-        await append(entry, "resolve", caller, { comment_id: thread.comment_id, ...(text ? { text } : {}) });
+        const fix = fixVersionOf(entry, thread, caller, version);
+        await append(entry, "resolve", caller, {
+          comment_id: thread.comment_id,
+          ...(text ? { text } : {}),
+          ...(fix ? { version: fix } : {}),
+        });
         return describe(entry, threadOf(entry, thread.comment_id));
       });
     },
@@ -996,7 +1069,7 @@ export function createDeckStore(files, { now = () => new Date(), maxEvents = COM
      * Take a comment up: it is marked as being worked on and signed with whose agent took it
      * (`agent` is the agent's own name, optional). Taking it again as the same person renews the
      * claim's time; a comment another person's agent holds is refused until that claim goes stale.
-     * Needs CAN_EDIT.
+     * Needs CAN_EDIT, and the comment must be for the caller's agent.
      * @param {{ caller: { principal: string } | null, deck: string, comment_id: string, agent?: string }} request
      */
     claimComment({ caller, deck, comment_id: commentId, agent }) {
@@ -1006,12 +1079,18 @@ export function createDeckStore(files, { now = () => new Date(), maxEvents = COM
         if (thread.status === "resolved") {
           throw new AxiError(`Comment ${thread.comment_id} is already resolved`, "VALIDATION_ERROR");
         }
+        // Only the addressed person's agent may take a comment up, a stale claim included.
+        if (!isForAgentOf(thread, entry.meta, caller.principal)) {
+          throw new AxiError(notYours(thread, entry), "FORBIDDEN", [
+            "A comment for a person reaches an agent when that person gives it to their agent",
+          ]);
+        }
         const own = thread.claim && writtenBy({ author: thread.claim.by }, caller.principal);
         if (thread.claim && !own && now().getTime() - Date.parse(thread.claim.at) < CLAIM_STALE_MS) {
           throw new AxiError(
             `Comment ${thread.comment_id} is being worked on by ${thread.claim.signed} since ${thread.claim.at}`,
             "CONFLICT",
-            ["Leave it to them; a claim can be taken over after two hours"],
+            ["Leave it to them; once their claim is two hours old, the agent the comment is for can take it over"],
           );
         }
         // The holder claiming again renews the claim, so work that runs past two hours is not taken over.
@@ -1022,8 +1101,8 @@ export function createDeckStore(files, { now = () => new Date(), maxEvents = COM
     },
 
     /**
-     * Give a claim up, so the comment is open for any agent again. The agent that holds it, a
-     * manager of the deck, or anyone once the claim is stale may release it. Needs CAN_EDIT.
+     * Give a claim up, so the comment is open again for the agent it is addressed to. The agent
+     * that holds it, a manager of the deck, or anyone once the claim is stale may release it. Needs CAN_EDIT.
      * @param {{ caller: { principal: string } | null, deck: string, comment_id: string }} request
      */
     releaseComment({ caller, deck, comment_id: commentId }) {
@@ -1040,18 +1119,90 @@ export function createDeckStore(files, { now = () => new Date(), maxEvents = COM
     },
 
     /**
+     * Hand a comment to someone else, by @name or address (`forWhom` `agent`, the default, or
+     * `person`), or to nobody. The comment starts again from open: a claim was for the old
+     * addressee. Its writer, its addressee, the holder of its claim and a manager may hand it on;
+     * a comment for nobody may also be taken by anyone who can edit, for their own agent.
+     * The thread keeps every past value in `to_history`. Needs CAN_VIEW at least.
+     * @param {{ caller: { principal: string } | null, deck: string, comment_id: string, to: string, forWhom?: string }} request
+     */
+    assignComment({ caller, deck, comment_id: commentId, to, forWhom }) {
+      return serial(async () => {
+        const entry = commentable(caller, deck, "comment");
+        const thread = threadOf(entry, commentId);
+        if (thread.status === "resolved") {
+          throw new AxiError(
+            `Comment ${thread.comment_id} is resolved; reopen it before handing it on`,
+            "VALIDATION_ERROR",
+          );
+        }
+        const target = parseTo(entry.meta, to, forWhom);
+        const current = effectiveTo(thread, entry.meta);
+        const takesForSelf =
+          current === null &&
+          can(caller, entry.meta, "resolve") &&
+          target?.for === "agent" &&
+          target.person === principalKey(caller.principal);
+        if (!mayHandle(entry, thread, caller) && !takesForSelf) {
+          throw new AxiError(notYours(thread, entry), "FORBIDDEN");
+        }
+        const same = (a, b) => (a === null || b === null ? a === b : a.person === b.person && a.for === b.for);
+        if (!same(current, target))
+          await append(entry, "assign", caller, { comment_id: thread.comment_id, to: target });
+        return describe(entry, threadOf(entry, thread.comment_id));
+      });
+    },
+
+    /**
+     * Give a comment to the caller's own agent: the comment must be for the caller (to read) or for
+     * nobody. Needs CAN_EDIT, since an agent acts with the person's access.
+     * @param {{ caller: { principal: string } | null, deck: string, comment_id: string }} request
+     */
+    giveToMyAgent({ caller, deck, comment_id: commentId }) {
+      return serial(async () => {
+        const entry = commentable(caller, deck, "resolve");
+        const thread = threadOf(entry, commentId);
+        if (thread.status === "resolved") {
+          throw new AxiError(`Comment ${thread.comment_id} is resolved; reopen it first`, "VALIDATION_ERROR");
+        }
+        const current = effectiveTo(thread, entry.meta);
+        const mine = principalKey(caller.principal);
+        if (current && current.person !== mine) throw new AxiError(notYours(thread, entry), "FORBIDDEN");
+        if (!current || current.for === "person") {
+          await append(entry, "assign", caller, { comment_id: thread.comment_id, to: { person: mine, for: "agent" } });
+        }
+        return describe(entry, threadOf(entry, thread.comment_id));
+      });
+    },
+
+    /**
+     * The people a To field suggests: the owner and everyone granted directly. Anyone who can
+     * comment may read it. People who hold access only through a group are not listed, because
+     * the app cannot list a group's members: they are addressed by typing their address.
+     * @param {{ principal: string } | null} caller
+     * @returns {string[]}
+     */
+    people(caller, deck) {
+      return knownPeople(commentable(caller, deck, "comment").meta).map((person) => person.principal);
+    },
+
+    /**
      * Wait for a comment nobody has taken up. Answers at once when there is one, else waits up to
      * `timeoutMs` (checking the files for comments another instance wrote), and answers with none
      * when the time is up. Needs CAN_VIEW; the caller's access is checked again on every look.
      * @param {{ principal: string, groups?: string[] } | null} caller
-     * @param {{ deck: string, timeoutMs?: number, tickMs?: number, syncMs?: number }} request
+     * Only a comment for the caller's own agent wakes it, unless `all`: a comment for a person, or
+     * for another person's agent, is not the caller's to act on.
+     * @param {{ deck: string, timeoutMs?: number, tickMs?: number, syncMs?: number, all?: boolean }} request
      */
-    async waitForOpenComments(caller, { deck, timeoutMs = 20_000, tickMs = 500, syncMs = 5_000 }) {
+    async waitForOpenComments(caller, { deck, timeoutMs = 20_000, tickMs = 500, syncMs = 5_000, all = false }) {
       const deadline = Date.now() + Math.max(0, timeoutMs);
       let synced = Date.now();
       for (;;) {
         const entry = commentable(caller, deck, "read");
-        const open = [...threadsOf(entry).values()].filter((thread) => thread.status === "open");
+        const open = [...threadsOf(entry).values()].filter(
+          (thread) => thread.status === "open" && (all || isForAgentOf(thread, entry.meta, caller.principal)),
+        );
         if (open.length || Date.now() >= deadline) {
           return {
             deck: entry.meta.id,
@@ -1070,13 +1221,17 @@ export function createDeckStore(files, { now = () => new Date(), maxEvents = COM
     },
 
     /**
-     * Open a resolved comment again, with an optional note. Needs CAN_EDIT.
+     * Open a resolved comment again, with an optional note. Needs CAN_EDIT, or being the person
+     * who wrote the comment: whoever asked for a change can say it was not done.
      * @param {{ caller: { principal: string } | null, deck: string, comment_id: string, note?: string }} request
      */
     reopenComment({ caller, deck, comment_id: commentId, note }) {
       return serial(async () => {
-        const entry = commentable(caller, deck, "resolve");
+        const entry = commentable(caller, deck, "comment");
         const thread = threadOf(entry, commentId);
+        if (!can(caller, entry.meta, "resolve") && !writtenBy(thread, caller.principal)) {
+          throw new AxiError("Reopening a comment needs CAN_EDIT, or being the person who wrote it", "FORBIDDEN");
+        }
         if (thread.status !== "resolved")
           throw new AxiError(`Comment ${thread.comment_id} is not resolved`, "VALIDATION_ERROR");
         const text = cleanText(note, { optional: true });
@@ -1087,11 +1242,12 @@ export function createDeckStore(files, { now = () => new Date(), maxEvents = COM
 
     /**
      * A deck's comments, oldest first, filtered by status (`open` by default), slide (an id or a
-     * number) and author. Past `limit` it keeps the oldest, or the newest with `newest`. Needs CAN_VIEW.
+     * number) and author. Past `limit` it keeps the oldest, or the newest with `newest`. Needs
+     * CAN_VIEW. Only the comments for the caller (to read, or for their agent) come back unless `all`.
      * @param {{ principal: string } | null} caller
-     * @param {{ deck: string, status?: string, slide?: string, author?: string, limit?: number, newest?: boolean }} query
+     * @param {{ deck: string, status?: string, slide?: string, author?: string, limit?: number, newest?: boolean, all?: boolean }} query
      */
-    listComments(caller, { deck, status = "open", slide, author, limit, newest = false }) {
+    listComments(caller, { deck, status = "open", slide, author, limit, newest = false, all = false }) {
       const entry = commentable(caller, deck, "read");
       if (!COMMENT_STATUSES.includes(status)) {
         throw new AxiError(`status must be ${COMMENT_STATUSES.join(", ")}`, "VALIDATION_ERROR");
@@ -1112,12 +1268,14 @@ export function createDeckStore(files, { now = () => new Date(), maxEvents = COM
         (thread) =>
           (status === "all" || thread.status === status) &&
           (!slideId || thread.slide_id === slideId) &&
+          (all || isFor(thread, entry.meta, caller.principal)) &&
           (!author || writtenBy(thread, author)),
       );
       return {
         deck: entry.meta.id,
         version: entry.meta.versions.at(-1).version,
         status,
+        scope: all ? "all" : "yours",
         matching: matching.length,
         truncated: matching.length > max,
         comments: (newest ? matching.slice(-max) : matching.slice(0, max)).map((thread) => describe(entry, thread)),

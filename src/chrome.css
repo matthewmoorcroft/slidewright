@@ -2035,7 +2035,8 @@ body.hosted .chat:empty::before {
 .hosted-author {
   color: var(--fg);
 }
-.hosted-where {
+.hosted-where,
+.hosted-to {
   font-family: var(--font-mono);
   font-size: 11px;
 }
@@ -2073,6 +2074,7 @@ body.hosted .chat:empty::before {
 .hosted-actions,
 .hosted-reply-buttons {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   margin-top: 8px;
 }
@@ -2084,6 +2086,7 @@ body.hosted .chat:empty::before {
   font: inherit;
   font-size: 12px;
   padding: 2px 10px;
+  white-space: nowrap;
   cursor: pointer;
 }
 .hosted-action:hover {
@@ -2094,11 +2097,25 @@ body.hosted .chat:empty::before {
   opacity: 0.55;
   cursor: not-allowed;
 }
-.hosted-reply-form {
+.hosted-reply-form,
+.hosted-assign-form {
   margin-top: 8px;
 }
-.hosted-reply-form[hidden] {
+.hosted-reply-form[hidden],
+.hosted-assign-form[hidden] {
   display: none;
+}
+.hosted-assign-fields {
+  display: flex;
+  gap: 6px;
+}
+.hosted-assign-fields input {
+  flex: 1 1 auto;
+  min-width: 0;
+  font: inherit;
+}
+.hosted-assign-fields select {
+  font: inherit;
 }
 .hosted-reply-form textarea {
   width: 100%;

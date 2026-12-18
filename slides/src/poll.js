@@ -592,7 +592,7 @@ export async function runDurablePoll({
 export async function runPoll(args) {
   const { positional, flags, switches } = parseArgs(args, {
     values: ["owner", "agent-reply", "agent-reply-file", "timeout-ms"],
-    booleans: ["takeover", "ack"],
+    booleans: ["takeover", "ack", "all"],
   });
   if (flags["agent-reply"] && flags["agent-reply-file"]) {
     throw new AxiError("Pass --agent-reply or --agent-reply-file, not both", "VALIDATION_ERROR");
@@ -615,7 +615,7 @@ export async function runPoll(args) {
         "VALIDATION_ERROR",
       );
     }
-    return (await import("./hosted/publish.js")).runHostedPoll(deckDir, flags);
+    return (await import("./hosted/publish.js")).runHostedPoll(deckDir, { ...flags, all: switches.all });
   }
   return runDurablePoll({
     deckDir,

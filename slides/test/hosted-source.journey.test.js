@@ -271,17 +271,39 @@ test("deck poll on a hosted deck wakes on a new comment, and not on a claimed on
   assert.equal(woken.value.comments[0].comment_id, comment.comment_id);
   assert.equal(woken.value.comments[0].slide_id, target.slide_id);
 
-  const claimed = await tool(ANNA, "claim_comment", { deck: ID, comment_id: comment.comment_id, agent: "Claude Code" });
-  assert.equal(claimed.claim.signed, `${ANNA}'s agent (Claude Code)`);
+  // The comment names no one, so it is for the owner's agent (the viewer cannot edit): only that agent takes it.
+  assert.equal(comment.to.person, OWNER);
+  const notHers = await tool(ANNA, "claim_comment", { deck: ID, comment_id: comment.comment_id });
+  assert.match(notHers.error, new RegExp(`for ${OWNER}'s agent`));
+  const claimed = await tool(OWNER, "claim_comment", {
+    deck: ID,
+    comment_id: comment.comment_id,
+    agent: "Claude Code",
+  });
+  assert.equal(claimed.claim.signed, `${OWNER}'s agent (Claude Code)`);
   assert.equal((await cli(OWNER, ["deck", "poll", ownerDir, "--timeout-ms", "1200"])).value.status, "timeout");
   const refused = await tool(BEN, "claim_comment", { deck: ID, comment_id: comment.comment_id });
-  assert.match(refused.error, new RegExp(ANNA));
+  assert.match(refused.error, new RegExp(OWNER));
 
   assert.ok(
-    !(await tool(ANNA, "resolve_comment", { deck: ID, comment_id: comment.comment_id, note: "Reworded" })).error,
+    !(await tool(OWNER, "resolve_comment", { deck: ID, comment_id: comment.comment_id, note: "Reworded" })).error,
   );
-  const resolved = await tool(OWNER, "list_comments", { deck: ID, status: "resolved" });
+  const resolved = await tool(OWNER, "list_comments", { deck: ID, status: "resolved", all: true });
   assert.equal(resolved.comments[0].status, "resolved");
+
+  // A comment for a colleague's agent does not wake the owner's poll unless --all asks for it.
+  const forAnna = await tool(OWNER, "add_comment", {
+    deck: ID,
+    slide: target.slide_id,
+    text: "Anna, check the chart",
+    to: `@${ANNA.split("@")[0]}`,
+  });
+  assert.equal(forAnna.to.person, ANNA);
+  assert.equal((await cli(OWNER, ["deck", "poll", ownerDir, "--timeout-ms", "1200"])).value.status, "timeout");
+  const everyone = await cli(OWNER, ["deck", "poll", ownerDir, "--all", "--timeout-ms", "5000"]);
+  assert.equal(everyone.value.status, "comments");
+  assert.equal(everyone.value.comments[0].comment_id, forAnna.comment_id);
+  assert.equal(everyone.value.comments[0].to, `${ANNA}'s agent`);
 });
 
 test("a deck whose source is the folder behaves as before: publish works, and the app does not change it", async () => {
