@@ -450,7 +450,11 @@ export function createHostedServer({
       const revision = Number.isSafeInteger(asked) && asked >= 0 ? asked : version;
       const editable = canEditToolbar(caller, view.meta);
       const deckConfig = editable ? await store.readFile(caller, id, "deck.json").catch(() => null) : null;
-      return page(200, reviewDocument(view.html, id, revision, token, { editable, deckConfig }), REVIEW_FRAME_POLICY);
+      return page(
+        200,
+        reviewDocument(view.html, id, revision, token, { editable, deckConfig, slides: view.slides }),
+        REVIEW_FRAME_POLICY,
+      );
     }
 
     const slide = /^slides\/(\d{1,5})$/.exec(rest);

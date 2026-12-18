@@ -15,7 +15,6 @@ import { createChromeHtml, extractArtifactHead } from "../../../src/server.js";
 import { APP_NAME } from "../identity.js";
 import { normalizeMotion } from "../motion.js";
 import { buildReviewHtml } from "../review.js";
-import { readPublishedSlides } from "./published-deck.js";
 
 /** At most this many notes in one send; more than a person writes between two sends. */
 export const MAX_NOTES_PER_SEND = 50;
@@ -31,13 +30,19 @@ export const artifactTokenFor = (version, sequence = 0) => `h${version}-${sequen
  * @param {number} version
  * @param {string} token
  * @param {{ editable?: boolean, deckConfig?: Buffer | null }} [options] `editable` adds the slide
- *   toolbar, with each slide's hash for the toolbar to send back; `deckConfig` is the deck's deck.json
+ *   toolbar, with each slide's hash (from `slides`, the store's read of the deck) for the toolbar to send back; `deckConfig` is the deck's deck.json
  */
-export function reviewDocument(html, deckId, version, token, { editable = false, deckConfig = null } = {}) {
+export function reviewDocument(
+  html,
+  deckId,
+  version,
+  token,
+  { editable = false, deckConfig = null, slides = [] } = {},
+) {
   const review = editable
     ? buildReviewHtml(html, {
         motion: motionOf(deckConfig),
-        slideHashes: new Map(readPublishedSlides(html).map((slide) => [slide.slide_id, slide.hash])),
+        slideHashes: new Map(slides.map((slide) => [slide.slide_id, slide.hash])),
       })
     : buildReviewHtml(html, { viewOnly: true });
   // The deck's relative files (theme, images, fonts) resolve against this document's own address,

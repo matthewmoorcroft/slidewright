@@ -151,7 +151,7 @@ test("a change made on a slide that moved on since the page read it is refused, 
   // A change to a slide nobody else touched still lands from the same stale page.
   const other = await call(ANNA, "POST", "/edits", {
     items: [{ type: "slide-op", op: "skip", slide_id: c.slide_id, skip: true }],
-    base: baseOf(state, a.slide_id === c.slide_id ? b.slide_id : c.slide_id),
+    base: baseOf(state, c.slide_id),
   });
   assert.equal(other.status, 200);
   assert.equal(versionsOf(store).length, 3);
@@ -224,7 +224,7 @@ test("Undo restores the version before the change as a new version, and nothing 
       [1, OWNER, "adopt", "Adopted from a local deck"],
     ],
   );
-  // The undone change is still a version and can be restored from History.
+  // The undone change is still a version and can be restored by an agent's restore_version.
   assert.equal(store.listVersions({ principal: OWNER }, ID).total, 3);
 });
 

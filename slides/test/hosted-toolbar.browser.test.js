@@ -20,6 +20,7 @@ import { callerFromHeaders, createHostedServer } from "../src/hosted/server.js";
 const runBrowserE2e = process.env.LAVISH_AXI_BROWSER_E2E === "1";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const EXAMPLE = path.join(root, "examples/cleaner-air");
+const MOTION_EXAMPLE = path.join(root, "examples/streaming-motion");
 const DECK = "cleaner-air-1234abcd";
 const OWNER = { principal: "owner@example.com" };
 
@@ -34,64 +35,79 @@ async function until(check, timeoutMs = 15_000) {
   return await check();
 }
 
+/**
+ * The hosting server on a free port with `example` adopted, and a headless Chrome to open it as
+ * a named person, as the page does.
+ * @param {import("node:test").TestContext} t
+ * @param {{ example: string, deck: string, offset: number }} deckRef
+ */
+async function start(t, { example, deck, offset }) {
+  const store = createDeckStore(memoryFiles(), {});
+  const folder = mkdtempSync(path.join(os.tmpdir(), "hosted-toolbar-"));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  cpSync(example, folder, { recursive: true });
+  materializeTheme(folder);
+  writeFileSync(path.join(folder, "deck.html"), readFileSync(path.join(example, "deck.html"), "utf8"));
+  await store.publish({
+    caller: OWNER,
+    id: deck,
+    files: collectDeckFiles(folder).files,
+    grants: [
+      { principal: "anna@example.com", level: "CAN_EDIT" },
+      { principal: "ben@example.com", level: "CAN_EDIT" },
+      { principal: "viewer@example.com", level: "CAN_VIEW" },
+    ],
+    adopt: true,
+  });
+  const port = 21_000 + ((process.pid + offset) % 20_000);
+  const app = createHostedServer({
+    store,
+    identify: (headers) => callerFromHeaders(headers, ["x-forwarded-email"]),
+    allowedOrigins: [`http://127.0.0.1:${port}`],
+    serverInfo: { name: "test-toolbar", version: "0" },
+  });
+  const server = await app.listen({ port });
+  const browser = await launchBrowser();
+  t.after(async () => {
+    await browser.close();
+    server.close();
+  });
+  // A page replaces its artifact frame when the deck changes, so a frame is looked up when used.
+  const frameOf = (page) => page.frames().find((candidate) => candidate.url().includes("/artifact/"));
+  const firstSlideOf = (page) =>
+    frameOf(page)
+      ?.$eval(".slide", (slide) => slide.getAttribute("data-slide-id"))
+      .catch(() => null);
+  // The page's own click handler needs a click, which a script's click inside the page evaluates as.
+  const press = (page, selector) => frameOf(page).$eval(selector, (button) => button.click());
+  const order = () => store.workingCopy(OWNER, deck).slides.map((slide) => slide.slide_id);
+  const versions = () => store.listVersions(OWNER, deck).versions;
+  const open = async (who, { holdPolling = false } = {}) => {
+    const page = await browser.newPage();
+    await page.setViewport({ width: 1440, height: 900 });
+    await page.setExtraHTTPHeaders({ "x-forwarded-email": who });
+    if (holdPolling) {
+      // The page keeps showing the version it loaded, as a tab does between two polls.
+      await page.setRequestInterception(true);
+      page.on("request", (request) => (request.url().endsWith("/state") ? request.abort() : request.continue()));
+    }
+    await page.goto(`http://127.0.0.1:${port}/deck/${deck}/edit`, { waitUntil: "networkidle2" });
+    const frame = await until(() => page.frames().find((candidate) => candidate.url().includes("/artifact/")));
+    await frame.waitForSelector(".slide[data-slide-id]");
+    return { page, frame };
+  };
+  return { store, open, frameOf, firstSlideOf, press, order, versions };
+}
+
 test(
   "an editor changes slides from the hosted toolbar as versions, a stale slide is refused, Undo restores, a viewer has no toolbar",
   { skip: !runBrowserE2e, timeout: 180_000 },
   async (t) => {
-    const store = createDeckStore(memoryFiles(), {});
-    const folder = mkdtempSync(path.join(os.tmpdir(), "hosted-toolbar-"));
-    t.after(() => rmSync(folder, { recursive: true, force: true }));
-    cpSync(EXAMPLE, folder, { recursive: true });
-    materializeTheme(folder);
-    writeFileSync(path.join(folder, "deck.html"), readFileSync(path.join(EXAMPLE, "deck.html"), "utf8"));
-    await store.publish({
-      caller: OWNER,
-      id: DECK,
-      files: collectDeckFiles(folder).files,
-      grants: [
-        { principal: "anna@example.com", level: "CAN_EDIT" },
-        { principal: "ben@example.com", level: "CAN_EDIT" },
-        { principal: "viewer@example.com", level: "CAN_VIEW" },
-      ],
-      adopt: true,
+    const { open, frameOf, firstSlideOf, press, order, versions } = await start(t, {
+      example: EXAMPLE,
+      deck: DECK,
+      offset: 0,
     });
-    const port = 21_000 + (process.pid % 20_000);
-    const app = createHostedServer({
-      store,
-      identify: (headers) => callerFromHeaders(headers, ["x-forwarded-email"]),
-      allowedOrigins: [`http://127.0.0.1:${port}`],
-      serverInfo: { name: "test-toolbar", version: "0" },
-    });
-    const server = await app.listen({ port });
-    const browser = await launchBrowser();
-    t.after(async () => {
-      await browser.close();
-      server.close();
-    });
-    // A page replaces its artifact frame when the deck changes, so a frame is looked up when used.
-    const frameOf = (page) => page.frames().find((candidate) => candidate.url().includes("/artifact/"));
-    const firstSlideOf = (page) =>
-      frameOf(page)
-        ?.$eval(".slide", (slide) => slide.getAttribute("data-slide-id"))
-        .catch(() => null);
-    // The page's own click handler needs a click, which a script's click inside the page evaluates as.
-    const press = (page, selector) => frameOf(page).$eval(selector, (button) => button.click());
-    const order = () => store.workingCopy(OWNER, DECK).slides.map((slide) => slide.slide_id);
-    const versions = () => store.listVersions(OWNER, DECK).versions;
-    const open = async (who, { holdPolling = false } = {}) => {
-      const page = await browser.newPage();
-      await page.setViewport({ width: 1440, height: 900 });
-      await page.setExtraHTTPHeaders({ "x-forwarded-email": who });
-      if (holdPolling) {
-        // The page keeps showing the version it loaded, as a tab does between two polls.
-        await page.setRequestInterception(true);
-        page.on("request", (request) => (request.url().endsWith("/state") ? request.abort() : request.continue()));
-      }
-      await page.goto(`http://127.0.0.1:${port}/deck/${DECK}/edit`, { waitUntil: "networkidle2" });
-      const frame = await until(() => page.frames().find((candidate) => candidate.url().includes("/artifact/")));
-      await frame.waitForSelector("h1");
-      return { page, frame };
-    };
     const [first, second] = order();
 
     const viewer = await open("viewer@example.com");
@@ -149,5 +165,52 @@ test(
     await press(ben.page, skipSecond);
     assert.match(await statusOf(ben.page, "Not changed"), /^Not changed: /);
     assert.equal(versions().length, 4, "a slide changed since the page showed it is refused");
+  },
+);
+
+test(
+  "an editor's motion presses on a slide and on the deck are versions, and the reloaded page shows them pressed",
+  { skip: !runBrowserE2e, timeout: 120_000 },
+  async (t) => {
+    const { store, open, frameOf, press, versions } = await start(t, {
+      example: MOTION_EXAMPLE,
+      deck: "streaming-motion-1234abcd",
+      offset: 1,
+    });
+    const anna = await open("anna@example.com");
+    const moving = await anna.frame.$eval(".slide[data-slide-id]", (first) => first.getAttribute("data-slide-id"));
+    const withSteps = await anna.frame.$eval('.ls-slide-tools [data-ls-op="play"]:not([disabled])', (button) =>
+      button.closest(".ls-slide-tools").getAttribute("data-for"),
+    );
+    assert.ok(moving && withSteps, "the deck has a slide with a build, so its motion buttons are live");
+
+    // A slide's Off is one version that sets the slide's own setting, and the page comes back pressed.
+    const offButton = `.ls-slide-tools[data-for="${withSteps}"] [data-ls-op="play"][data-play="still"]`;
+    await press(anna.page, offButton);
+    await until(() => versions().length === 2);
+    assert.deepEqual([versions()[0].author, versions()[0].action], ["anna@example.com", "toolbar"]);
+    assert.match(versions()[0].note, /motion|play|off/i);
+    const pressed = await until(() =>
+      frameOf(anna.page)
+        ?.$eval(offButton, (button) => button.getAttribute("aria-pressed"))
+        .catch(() => null),
+    );
+    assert.equal(pressed, "true", "the reloaded page shows the slide's Off pressed");
+
+    // The deck's switch is deck.json's motion.enabled, written as one version.
+    await press(anna.page, '#ls-deck-motion [data-ls-op="deck-motion"][data-enabled="false"]');
+    await until(() => versions().length === 3);
+    const config = JSON.parse(
+      (await store.readFile({ principal: "anna@example.com" }, "streaming-motion-1234abcd", "deck.json")).toString(
+        "utf8",
+      ),
+    );
+    assert.equal(config.motion.enabled, false);
+    const deckPressed = await until(() =>
+      frameOf(anna.page)
+        ?.$eval('#ls-deck-motion [data-enabled="false"]', (button) => button.getAttribute("aria-pressed"))
+        .catch(() => null),
+    );
+    assert.equal(deckPressed, "true", "the reloaded page shows Deck motion Off pressed");
   },
 );
