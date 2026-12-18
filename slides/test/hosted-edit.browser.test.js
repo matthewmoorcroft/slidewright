@@ -142,8 +142,8 @@ test(
       }
     });
     await viewer.type("#chatLog .hosted-reply-form:not([hidden]) textarea", "It wraps");
-    // Review finding: a comment arriving while a reply is typed redrew the panel and took the focus
-    // and caret away. The redraw keeps both, so the person types on.
+    // A comment arriving while a reply is typed redraws the panel; the reply box must keep its
+    // focus and caret, so the person types on.
     await store.addComment({
       caller: { principal: "editor@example.com" },
       deck: DECK,

@@ -8500,7 +8500,7 @@ test("a hosted note is saved as a comment when its card is pressed, and a deck s
   await post({ type: "lavish:sendQueuedPrompts" });
   assert.deepEqual(chrome.queued(), [], "a note with no click is not even queued");
   assert.equal(posted.length, 0, "and nothing is posted");
-  // Review finding: a refused note vanished without a word after its card had closed.
+  // The card has closed by now, so the page itself must say the note was not saved.
   assert.equal(chrome.element("sendHint").hidden, false, "the page says the comment was not saved");
   assert.match(chrome.element("sendHint").textContent, /not saved/);
 
@@ -8509,7 +8509,7 @@ test("a hosted note is saved as a comment when its card is pressed, and a deck s
   userActive.value = true;
   await post({ type: "lavish:queuePrompt", prompt: note("Shorten the title", "card-1") });
   assert.equal(posted.length, 1, "saved without waiting for a page snapshot from the frame");
-  // Review finding: a hosted save asked the frame for a snapshot it then dropped.
+  // A hosted post carries no snapshot, so the save must not wait on the frame for one.
   assert.equal(
     chrome.postedToFrame.some((message) => message.type === "lavish:requestSnapshot"),
     false,

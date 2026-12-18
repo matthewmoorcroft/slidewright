@@ -394,8 +394,7 @@ test("the page follows the deck: a new version moves the version and the revisio
   assert.match(text(await get(handle, VIEWER, `/deck/${DECK}/artifact/index.html`)), /Edited since/);
 });
 
-// Review finding: past the list cap the page showed the oldest threads, so a newly saved comment
-// never appeared on a busy deck.
+// Past the list cap the page must still show the comment just saved, so it keeps the newest.
 test("past the thread cap the page shows the newest threads, the one just saved included", async () => {
   const { handle, store } = await fixture();
   for (let n = 1; n <= 201; n += 1) {
