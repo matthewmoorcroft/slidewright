@@ -365,7 +365,7 @@ test("anyone who can see the deck can reply, only edit level resolves, a comment
   const thread = json(resolved).chat[0].hosted;
   assert.equal(thread.status, "resolved");
   assert.equal(thread.resolution.by, EDITOR.principal);
-  // A viewer cannot resolve, but the one who wrote the comment can take it back (question 5).
+  // A viewer cannot resolve, but the one who wrote the comment can take it back (the commenter can reopen).
   assert.equal(json(await postJson(handle, VIEWER, route("reopen"), {})).chat[0].hosted.status, "open");
   await postJson(handle, EDITOR, route("resolve"), { note: "Shortened again" });
   assert.equal(json(await postJson(handle, OWNER, route("reopen"), {})).chat[0].hosted.status, "open");
@@ -717,7 +717,6 @@ test("the Edit page and its annotation script carry the people the deck names, f
     "viewer@example.com",
   ]);
   const sdk = text(await get(handle, VIEWER, `/sdk.js?key=${DECK}&artifact_revision=1&artifact_load_token=h1-7`));
-  assert.match(sdk, /"principal":"editor@example\.com","can_edit":true/);
-  assert.match(sdk, /"principal":"viewer@example\.com","can_edit":false/);
+  assert.match(sdk, /"people":\["owner@example\.com","editor@example\.com","viewer@example\.com"\]/);
   assert.match(text(await get(handle, VIEWER, "/chrome-client.js")), /give-to-my-agent/);
 });

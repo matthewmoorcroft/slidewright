@@ -925,6 +925,7 @@ function hostedThreadHtml(entry) {
       escapeHtml(thread.resolution.by) +
       " " +
       hostedTimeHtml(thread.resolution.at) +
+      (thread.resolution.version ? ", fixed in version " + escapeHtml(thread.resolution.version) : "") +
       (thread.resolution.note ? ": " + escapeHtml(thread.resolution.note) : "") +
       "</div>"
     : "";

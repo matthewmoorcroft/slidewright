@@ -1,5 +1,4 @@
-// Who a hosted comment is for, and which agent may take it. The rules come from the approved plan
-// for shared comments: a comment names a person (for them, or for their agent) or nobody; with no
+// Who a hosted comment is for, and which agent may take it. A comment names a person (for them, or for their agent) or nobody; with no
 // @name it is for the writer's own agent (the owner's when the writer cannot edit); only the
 // addressed person's agent may claim it, a stale claim included; polls and lists show the caller's
 // own comments unless asked for all; and a resolved comment links the version its fix made.
@@ -98,7 +97,6 @@ test("a person reached only through a group can be addressed by typing their add
   const { store } = await adoptedStore([{ principal: "reviewers", kind: "group", level: "CAN_EDIT" }]);
   const added = await comment(store, OWNER, { to: "dee@example.com" });
   assert.equal(added.to.person, "dee@example.com");
-  assert.equal(store.people(OWNER, DECK).group_access, true);
 });
 
 test("only the addressed person's agent may claim, and a refusal names who it is for", async () => {
@@ -273,12 +271,22 @@ test("resolving links the version the resolver's fix made, and none when nothing
   assert.equal(none.resolution.version, undefined);
 
   const explicit = await comment(store, OWNER, { to: "@ana" });
-  const named = await store.resolveComment({ caller: ANA, deck: DECK, comment_id: explicit.comment_id, version: 1 });
-  assert.equal(named.resolution.version, 1);
+  const named = await store.resolveComment({
+    caller: ANA,
+    deck: DECK,
+    comment_id: explicit.comment_id,
+    version: changed.version,
+  });
+  assert.equal(named.resolution.version, changed.version);
   const another = await comment(store, OWNER, { to: "@ana" });
   await fails(
     store.resolveComment({ caller: ANA, deck: DECK, comment_id: another.comment_id, version: 99 }),
     /No version 99/,
+  );
+  // The comment was made on version 2, so a fix cannot be version 1.
+  await fails(
+    store.resolveComment({ caller: ANA, deck: DECK, comment_id: another.comment_id, version: 1 }),
+    /made on version 2; a fix cannot be version 1/,
   );
 });
 
@@ -308,20 +316,9 @@ test("the writer can reopen a resolved comment without edit rights, and it goes 
   );
 });
 
-test("people lists the owner and direct grants for the To field, with who can act", async () => {
-  const { store } = await adoptedStore();
-  const listed = store.people(VIEWER, DECK);
-  assert.deepEqual(
-    listed.people.map((p) => [p.principal, p.can_edit]),
-    [
-      [OWNER.principal, true],
-      [ANA.principal, true],
-      [BEN.principal, true],
-      [VIEWER.principal, false],
-    ],
-  );
-  assert.equal(listed.people[0].owner, true);
-  assert.equal(listed.group_access, false);
+test("people lists the owner and direct grants for the To field, and not a stranger's view", async () => {
+  const { store } = await adoptedStore([{ principal: "reviewers", kind: "group", level: "CAN_EDIT" }]);
+  assert.deepEqual(store.people(VIEWER, DECK), [OWNER.principal, ANA.principal, BEN.principal, VIEWER.principal]);
   assert.throws(() => store.people(STRANGER, DECK), /No such deck/);
 });
 
@@ -415,17 +412,10 @@ test("MCP: to and for address a comment, claim refuses the wrong agent, assign a
   assert.equal(everything.structuredContent.comments.length, 1);
 });
 
-test("HTTP: comments post with a To, the poll filters by caller unless all=1, and people feeds suggestions", async () => {
+test("HTTP: the poll and list filter by caller unless all=1", async () => {
   const { store } = await adoptedStore();
   const { handle } = server(store);
-  const posted = await http(handle, OWNER, "POST", `/api/decks/${DECK}/comments`, {
-    slide: slideA,
-    text: "Check this",
-    to: "@ben",
-    for: "agent",
-  });
-  assert.equal(posted.status, 201);
-  assert.equal(posted.json.to.person, BEN.principal);
+  await comment(store, OWNER, { to: "@ben" });
 
   const asAna = await http(handle, ANA, "GET", `/api/decks/${DECK}/comments?status=open`);
   assert.equal(asAna.json.comments.length, 0);
@@ -433,26 +423,4 @@ test("HTTP: comments post with a To, the poll filters by caller unless all=1, an
   assert.equal(asAnaAll.json.comments.length, 1);
   const asBen = await http(handle, BEN, "GET", `/api/decks/${DECK}/comments?status=open`);
   assert.equal(asBen.json.comments.length, 1);
-
-  const id = posted.json.comment_id;
-  const handed = await http(handle, OWNER, "POST", `/api/decks/${DECK}/comments/${id}/assign`, { to: "@ana" });
-  assert.equal(handed.json.to.person, ANA.principal);
-  const person = await http(handle, OWNER, "POST", `/api/decks/${DECK}/comments/${id}/assign`, {
-    to: "@ana",
-    for: "person",
-  });
-  assert.equal(person.json.to.for, "person");
-  const given = await http(handle, ANA, "POST", `/api/decks/${DECK}/comments/${id}/give-to-my-agent`);
-  assert.equal(given.json.to.for, "agent");
-
-  const people = await http(handle, VIEWER, "GET", `/api/decks/${DECK}/people`);
-  assert.equal(people.json.people.length, 4);
-  const stranger = await http(handle, STRANGER, "GET", `/api/decks/${DECK}/people`);
-  assert.equal(stranger.status, 404);
-  const crossSite = await handle({
-    method: "POST",
-    url: `/api/decks/${DECK}/comments/${id}/give-to-my-agent`,
-    headers: { "x-forwarded-email": ANA.principal, origin: "https://evil.example" },
-  });
-  assert.equal(crossSite.status, 403);
 });

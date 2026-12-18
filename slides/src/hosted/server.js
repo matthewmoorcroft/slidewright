@@ -405,7 +405,7 @@ export function createHostedServer({
           canResolve,
           history: can(caller, view.meta, "publish") && view.meta.source === "hosted",
           chat: state,
-          people: store.people(caller, id).people.map((person) => person.principal),
+          people: store.people(caller, id),
         }),
         EDIT_PAGE_POLICY,
         { "x-frame-options": "DENY" },
@@ -579,7 +579,7 @@ export function createHostedServer({
     if (pathname === "/sdk.js") {
       // The annotation script for one review load; it names the deck it comments on.
       const id = search.get("key") ?? "";
-      store.readable(caller, id);
+      const { meta } = store.readable(caller, id);
       const token = search.get("artifact_load_token") ?? "";
       const asked = Number(search.get("artifact_revision"));
       if (!TOKEN_PATTERN.test(token) || !Number.isSafeInteger(asked) || asked < 0) {
@@ -596,7 +596,9 @@ export function createHostedServer({
           createSdkJs(id, asked, token, {
             noAttachments: true,
             saveOnPress: true,
-            people: store.people(caller, id).people,
+            people: store.people(caller, id),
+            // Says who a blank To field goes to: the writer's own agent, or the owner's for a viewer.
+            canEdit: can(caller, meta, "resolve"),
           }),
         ),
       };
@@ -734,44 +736,6 @@ export function createHostedServer({
         }
         return json(200, store.listComments(caller, { deck: deckId, status, all }));
       }
-      if (commentsRoute && method === "POST") {
-        const request = parseJson(body);
-        return json(
-          201,
-          await store.addComment({
-            caller,
-            deck: decodeURIComponent(commentsRoute[1]),
-            slide: request.slide,
-            text: request.text,
-            version: request.version,
-            to: request.to,
-            forWhom: request.for,
-          }),
-        );
-      }
-
-      const assignRoute = /^\/api\/decks\/([^/]+)\/comments\/([^/]+)\/(assign|give-to-my-agent)$/.exec(pathname);
-      if (assignRoute && method === "POST") {
-        const deckId = decodeURIComponent(assignRoute[1]);
-        const commentId = decodeURIComponent(assignRoute[2]);
-        if (assignRoute[3] === "give-to-my-agent") {
-          return json(200, await store.giveToMyAgent({ caller, deck: deckId, comment_id: commentId }));
-        }
-        const request = parseJson(body);
-        return json(
-          200,
-          await store.assignComment({
-            caller,
-            deck: deckId,
-            comment_id: commentId,
-            to: request.to,
-            forWhom: request.for,
-          }),
-        );
-      }
-
-      const peopleRoute = /^\/api\/decks\/([^/]+)\/people$/.exec(pathname);
-      if (peopleRoute && method === "GET") return json(200, store.people(caller, decodeURIComponent(peopleRoute[1])));
 
       const access = /^\/api\/decks\/([^/]+)\/access$/.exec(pathname);
       if (access && method === "GET") return json(200, store.access(caller, decodeURIComponent(access[1])));

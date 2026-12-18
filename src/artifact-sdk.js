@@ -449,7 +449,7 @@ export function deriveAttachmentNoticeState(state = {}) {
  * @param {number} [artifactRevision]
  * @param {string} [artifactLoadToken]
  * @param {string} [sessionKey]
- * @param {{ maxAttachmentCount?: number, maxAttachmentBytes?: number, acceptedImageMime?: string[], noAttachments?: boolean, saveOnPress?: boolean, people?: Array<{ principal: string, can_edit?: boolean }> }} [options]
+ * @param {{ maxAttachmentCount?: number, maxAttachmentBytes?: number, acceptedImageMime?: string[], noAttachments?: boolean, saveOnPress?: boolean, people?: string[], canEdit?: boolean }} [options]
  */
 export function createArtifactSdk(
   deriveQueueKey,
@@ -497,6 +497,8 @@ export function createArtifactSdk(
   // A hosted deck's comment says who it is for: this list (people the deck names) is the To
   // field's suggestions, and null means the card has no To field.
   const TO_PEOPLE = Array.isArray(options.people) ? options.people : null;
+  // A blank To goes to the writer's own agent, or to the owner's when the writer cannot edit.
+  const DEFAULT_TO = options.canEdit === true ? "your agent (default)" : "the owner's agent (default)";
   const ATTACHMENT_ACCEPTED_MIME = ATTACHMENT_IMAGE_TYPES.accepted;
   // Minted once per document load and stamped on every upload, so a result the
   // chrome posts back can be tied to the exact document that asked for it. Chip
@@ -2356,12 +2358,12 @@ export function createArtifactSdk(
       (ATTACHMENTS_OFF ? "" : " &middot; paste or drop an image") +
       "</div>" +
       (TO_PEOPLE
-        ? '<div class="lavish-to-row"><label>To <input class="lavish-to" type="text" maxlength="300" autocomplete="off" list="lavish-to-people" placeholder="your agent (default)"></label>' +
+        ? '<div class="lavish-to-row"><label>To <input class="lavish-to" type="text" maxlength="300" autocomplete="off" list="lavish-to-people" placeholder="' +
+          DEFAULT_TO +
+          '"></label>' +
           '<select class="lavish-for" aria-label="Addressed to" disabled><option value="agent">agent</option><option value="person">person</option></select>' +
           '<datalist id="lavish-to-people"><option value="nobody"></option>' +
-          TO_PEOPLE.map((person) => '<option value="@' + escapeAnnotationText(person.principal) + '"></option>').join(
-            "",
-          ) +
+          TO_PEOPLE.map((person) => '<option value="@' + escapeAnnotationText(person) + '"></option>').join("") +
           "</datalist></div>"
         : "") +
       '<div class="lavish-row"><button class="lavish-cancel" type="button">Cancel</button><button class="lavish-send" type="button">Queue</button></div>';

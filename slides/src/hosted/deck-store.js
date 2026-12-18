@@ -45,7 +45,7 @@ import {
   versionSlides,
   writtenBy,
 } from "./comments.js";
-import { LEVELS, can, describeAccess, grantKind, mergeGrants, principalKey, withoutGrants } from "./permissions.js";
+import { can, describeAccess, mergeGrants, principalKey, withoutGrants } from "./permissions.js";
 import { PreconditionFailed, assertHostedFiles, memoryFiles } from "./files.js";
 import { publishedDeckTitle, readPublishedSlides } from "./published-deck.js";
 import {
@@ -356,6 +356,12 @@ export function createDeckStore(files, { now = () => new Date(), maxEvents = COM
       const wanted = Number(explicit);
       if (!Number.isInteger(wanted) || wanted < 1 || wanted > latest) {
         throw new AxiError(`No version ${explicit}; this deck is at version ${latest}`, "VALIDATION_ERROR");
+      }
+      if (wanted < thread.version) {
+        throw new AxiError(
+          `Comment ${thread.comment_id} was made on version ${thread.version}; a fix cannot be version ${wanted}`,
+          "VALIDATION_ERROR",
+        );
       }
       return wanted;
     }
@@ -1084,7 +1090,7 @@ export function createDeckStore(files, { now = () => new Date(), maxEvents = COM
           throw new AxiError(
             `Comment ${thread.comment_id} is being worked on by ${thread.claim.signed} since ${thread.claim.at}`,
             "CONFLICT",
-            ["Leave it to them; a claim can be taken over after two hours"],
+            ["Leave it to them; once their claim is two hours old, the agent the comment is for can take it over"],
           );
         }
         // The holder claiming again renews the claim, so work that runs past two hours is not taken over.
@@ -1095,8 +1101,8 @@ export function createDeckStore(files, { now = () => new Date(), maxEvents = COM
     },
 
     /**
-     * Give a claim up, so the comment is open for any agent again. The agent that holds it, a
-     * manager of the deck, or anyone once the claim is stale may release it. Needs CAN_EDIT.
+     * Give a claim up, so the comment is open again for the agent it is addressed to. The agent
+     * that holds it, a manager of the deck, or anyone once the claim is stale may release it. Needs CAN_EDIT.
      * @param {{ caller: { principal: string } | null, deck: string, comment_id: string }} request
      */
     releaseComment({ caller, deck, comment_id: commentId }) {
@@ -1170,23 +1176,14 @@ export function createDeckStore(files, { now = () => new Date(), maxEvents = COM
     },
 
     /**
-     * The people a To field may suggest: the owner and everyone granted directly, with whether
-     * their agent could act (they can edit). Anyone who can comment may read it. People who hold
-     * access only through a group are not listed, because the app cannot list a group's members:
-     * they are addressed by typing their address.
+     * The people a To field suggests: the owner and everyone granted directly. Anyone who can
+     * comment may read it. People who hold access only through a group are not listed, because
+     * the app cannot list a group's members: they are addressed by typing their address.
      * @param {{ principal: string } | null} caller
+     * @returns {string[]}
      */
     people(caller, deck) {
-      const entry = commentable(caller, deck, "comment");
-      return {
-        deck: entry.meta.id,
-        people: knownPeople(entry.meta).map((person) => ({
-          principal: person.principal,
-          can_edit: LEVELS.indexOf(person.level) >= LEVELS.indexOf("CAN_EDIT"),
-          ...(person.principal === principalKey(entry.meta.owner) ? { owner: true } : {}),
-        })),
-        group_access: (entry.meta.grants ?? []).some((grant) => grantKind(grant) === "group"),
-      };
+      return knownPeople(commentable(caller, deck, "comment").meta).map((person) => person.principal);
     },
 
     /**

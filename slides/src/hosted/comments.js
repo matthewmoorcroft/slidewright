@@ -29,8 +29,8 @@ export const COMMENT_LIMITS = { maxTextChars: 4000, maxEvents: 2000, listDefault
 // unresolved.
 export const COMMENT_STATUSES = ["open", "claimed", "resolved", "all"];
 const EVENT_TYPES = new Set(["comment", "reply", "claim", "release", "resolve", "reopen", "assign"]);
-// A claim older than this may be taken over by another agent, so an agent that stopped does not
-// hold a comment for good.
+// A claim older than this may be taken over by the agent the comment is addressed to, so an agent
+// that stopped does not hold a comment for good.
 export const CLAIM_STALE_MS = 2 * 60 * 60 * 1000;
 const AGENT_LABEL_MAX = 60;
 

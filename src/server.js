@@ -3142,7 +3142,7 @@ function serializeModuleHelpers(module) {
  * @param {string} key
  * @param {number} [artifactRevision]
  * @param {string} [artifactLoadToken]
- * @param {{ maxAttachmentCount?: number, maxAttachmentBytes?: number, acceptedImageMime?: string[], noAttachments?: boolean, saveOnPress?: boolean, people?: Array<{ principal: string, can_edit?: boolean }> }} [options]
+ * @param {{ maxAttachmentCount?: number, maxAttachmentBytes?: number, acceptedImageMime?: string[], noAttachments?: boolean, saveOnPress?: boolean, people?: string[], canEdit?: boolean }} [options]
  */
 export function createSdkJs(
   key,
@@ -3155,6 +3155,7 @@ export function createSdkJs(
     noAttachments = false,
     saveOnPress = false,
     people,
+    canEdit = false,
   } = {},
 ) {
   const mermaidHelperSource = serializeModuleHelpers(mermaidNode);
@@ -3176,10 +3177,11 @@ export function createSdkJs(
     // A hosted deck's annotation card offers a To field with these people as suggestions.
     people: Array.isArray(people)
       ? people
-          .filter((person) => person && typeof person.principal === "string")
+          .filter((person) => typeof person === "string")
           .slice(0, 200)
-          .map((person) => ({ principal: person.principal.slice(0, 300), can_edit: person.can_edit === true }))
+          .map((person) => person.slice(0, 300))
       : undefined,
+    canEdit: canEdit === true,
   };
   return `(() => {
 const key=${JSON.stringify(key)};

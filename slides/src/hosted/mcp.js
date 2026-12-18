@@ -303,7 +303,7 @@ export const MCP_TOOLS = [
   {
     name: "release_comment",
     description:
-      "Give up a claim, so the comment is open for any agent again (needs CAN_EDIT; the agent that holds it, or a manager).",
+      "Give up a claim, so the comment is open again for the agent it is addressed to (needs CAN_EDIT; the agent that holds it, or a manager).",
     inputSchema: {
       type: "object",
       properties: { deck: DECK_ARG, comment_id: COMMENT_ARG },
