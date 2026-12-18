@@ -33,7 +33,7 @@ body.hosted-history .bar { position: sticky; top: 0; z-index: 10; }
 .hh-main a { color: inherit; }
 .hh-main .top { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
 .hh-main .muted { opacity: .7; }
-.hh-main table { width: 100%; border-collapse: collapse; }
+.hh-main table { width: 100%; border-collapse: collapse; table-layout: fixed; }
 .hh-main th, .hh-main td { text-align: left; vertical-align: top; padding: 8px 10px; border-bottom: 1px solid rgba(127,127,127,.3); }
 .hh-main th { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; opacity: .7; }
 .hh-main tr.current td { background: rgba(127,127,127,.1); }
@@ -148,7 +148,7 @@ export function historyListPage({ id, title, current, now, versions, slideRecord
 </tr>`;
   };
   const table = (rows, head) =>
-    `<table>${head ? "<thead><tr><th>Version</th><th>Author</th><th>When</th><th>What</th><th>Slides touched</th></tr></thead>" : ""}<tbody>
+    `<table><colgroup><col style="width:17%"><col style="width:21%"><col style="width:20%"><col style="width:20%"><col style="width:22%"></colgroup>${head ? "<thead><tr><th>Version</th><th>Author</th><th>When</th><th>What</th><th>Slides touched</th></tr></thead>" : ""}<tbody>
 ${rows.map(row).join("\n")}
 </tbody></table>`;
   const bands = bandVersions(versions, now)
