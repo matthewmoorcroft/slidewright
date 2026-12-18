@@ -239,10 +239,12 @@ test(
 
     // A new version: the page reloads its frame on its own.
     const before = await viewer.$eval("#artifact", (node) => node.getAttribute("src"));
-    await store.publish({
+    await store.change({
       caller: OWNER,
-      id: DECK,
-      files: files(SAMPLE.replace("Cleaner air, <span>sooner</span>", "Cleaner air, faster")),
+      deck: DECK,
+      action: "edit",
+      note: "Faster title",
+      produce: () => ({ html: SAMPLE.replace("Cleaner air, <span>sooner</span>", "Cleaner air, faster") }),
     });
     assert.ok(
       await until(async () => {
