@@ -266,8 +266,15 @@ export function createHostedServer({
   function reviewState(caller, id) {
     const view = store.readable(caller, id);
     const version = view.meta.versions.at(-1).version;
-    const listed = store.listComments(caller, { deck: id, status: "all", limit: COMMENT_LIMITS.listMax, newest: true });
+    const listed = store.listComments(caller, {
+      deck: id,
+      status: "all",
+      all: true,
+      limit: COMMENT_LIMITS.listMax,
+      newest: true,
+    });
     const canResolve = can(caller, view.meta, "resolve");
+    const canManage = can(caller, view.meta, "manage");
     return {
       view,
       version,
@@ -279,6 +286,7 @@ export function createHostedServer({
         records: store.commentRevision(caller, id),
         you: caller.principal,
         canResolve,
+        canManage,
       }),
     };
   }
@@ -298,13 +306,17 @@ export function createHostedServer({
       const { version, state } = reviewState(caller, id);
       return json(200, { version, ...state });
     }
-    const comment = /^comments\/([^/]+)\/(replies|resolve|reopen)$/.exec(route);
+    const comment = /^comments\/([^/]+)\/(replies|resolve|reopen|assign|give-to-my-agent)$/.exec(route);
     if (method === "POST" && comment) {
       const request = jsonBody(body);
       const commentId = safeDecode(comment[1]);
       if (comment[2] === "replies") await store.reply({ caller, deck: id, comment_id: commentId, text: request.text });
       else if (comment[2] === "resolve") {
         await store.resolveComment({ caller, deck: id, comment_id: commentId, note: request.note });
+      } else if (comment[2] === "assign") {
+        await store.assignComment({ caller, deck: id, comment_id: commentId, to: request.to, forWhom: request.for });
+      } else if (comment[2] === "give-to-my-agent") {
+        await store.giveToMyAgent({ caller, deck: id, comment_id: commentId });
       } else await store.reopenComment({ caller, deck: id, comment_id: commentId, note: request.note });
       const { version, state } = reviewState(caller, id);
       return json(200, { version, ...state });
@@ -393,6 +405,7 @@ export function createHostedServer({
           canResolve,
           history: can(caller, view.meta, "publish") && view.meta.source === "hosted",
           chat: state,
+          people: store.people(caller, id).people.map((person) => person.principal),
         }),
         EDIT_PAGE_POLICY,
         { "x-frame-options": "DENY" },
@@ -579,7 +592,13 @@ export function createHostedServer({
           "cache-control": "no-store",
           "x-content-type-options": "nosniff",
         },
-        body: Buffer.from(createSdkJs(id, asked, token, { noAttachments: true, saveOnPress: true })),
+        body: Buffer.from(
+          createSdkJs(id, asked, token, {
+            noAttachments: true,
+            saveOnPress: true,
+            people: store.people(caller, id).people,
+          }),
+        ),
       };
     }
     const asset = await assets.read(pathname.slice(1));
@@ -631,7 +650,7 @@ export function createHostedServer({
       }
 
       const deckApi =
-        /^\/api\/([^/]+)\/(state|prompts|chrome-loads\/begin|artifact-loads\/begin|comments\/[^/]+\/(?:replies|resolve|reopen))$/.exec(
+        /^\/api\/([^/]+)\/(state|prompts|chrome-loads\/begin|artifact-loads\/begin|comments\/[^/]+\/(?:replies|resolve|reopen|assign|give-to-my-agent))$/.exec(
           pathname,
         );
       if (deckApi) {

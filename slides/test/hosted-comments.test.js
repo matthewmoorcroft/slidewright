@@ -480,7 +480,7 @@ test("a comment keeps the element it was made on, bounded, and a resent note lan
     client_id: "note-1",
   });
   assert.notEqual(other.comment_id, first.comment_id);
-  assert.equal(store.listComments(OWNER, { deck: DECK, status: "all" }).matching, 2);
+  assert.equal(store.listComments(OWNER, { deck: DECK, status: "all", all: true }).matching, 2);
 
   // A comment with no element or identity (an agent's, through MCP) has neither.
   const plain = await store.addComment({ caller: VIEWER, deck: DECK, slide: slideB, text: "Plain" });
@@ -493,7 +493,7 @@ test("a comment keeps the element it was made on, bounded, and a resent note lan
 
 test("a batch of comments is checked whole before the first is written, and a note sent twice in it lands once", async () => {
   const { store } = await publishedStore();
-  const count = () => store.listComments(OWNER, { deck: DECK, status: "all" }).matching;
+  const count = () => store.listComments(OWNER, { deck: DECK, status: "all", all: true }).matching;
   await rejects(
     () =>
       store.addComments({

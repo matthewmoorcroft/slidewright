@@ -3041,6 +3041,7 @@ export function createChromeHtml(
           access: hosted.access,
           version: hosted.version,
           canResolve: hosted.canResolve,
+          people: Array.isArray(hosted.people) ? hosted.people.map(String) : [],
           stateUrl: hosted.stateUrl,
         }
       : null,
@@ -3141,7 +3142,7 @@ function serializeModuleHelpers(module) {
  * @param {string} key
  * @param {number} [artifactRevision]
  * @param {string} [artifactLoadToken]
- * @param {{ maxAttachmentCount?: number, maxAttachmentBytes?: number, acceptedImageMime?: string[], noAttachments?: boolean, saveOnPress?: boolean }} [options]
+ * @param {{ maxAttachmentCount?: number, maxAttachmentBytes?: number, acceptedImageMime?: string[], noAttachments?: boolean, saveOnPress?: boolean, people?: Array<{ principal: string, can_edit?: boolean }> }} [options]
  */
 export function createSdkJs(
   key,
@@ -3153,6 +3154,7 @@ export function createSdkJs(
     acceptedImageMime = ACCEPTED_IMAGE_MIME,
     noAttachments = false,
     saveOnPress = false,
+    people,
   } = {},
 ) {
   const mermaidHelperSource = serializeModuleHelpers(mermaidNode);
@@ -3171,6 +3173,13 @@ export function createSdkJs(
     acceptedImageMime: acceptedImageMime.map(String),
     noAttachments: noAttachments === true,
     saveOnPress: saveOnPress === true,
+    // A hosted deck's annotation card offers a To field with these people as suggestions.
+    people: Array.isArray(people)
+      ? people
+          .filter((person) => person && typeof person.principal === "string")
+          .slice(0, 200)
+          .map((person) => ({ principal: person.principal.slice(0, 300), can_edit: person.can_edit === true }))
+      : undefined,
   };
   return `(() => {
 const key=${JSON.stringify(key)};

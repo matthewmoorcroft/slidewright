@@ -167,6 +167,7 @@ test("the Edit page is the local chrome, with the deck's comments drawn and no w
       access: "CAN_EDIT",
       version: 1,
       canResolve: true,
+      people: [OWNER.principal, EDITOR.principal, VIEWER.principal],
       stateUrl: `/api/${DECK}/state`,
     },
   );
@@ -343,7 +344,7 @@ test("a note that is not about an element on a slide is refused with a reason, a
   assert.equal(store.listComments(OWNER, { deck: DECK, status: "all" }).matching, 0);
 });
 
-test("anyone who can see the deck can reply, only edit level resolves or reopens, and the page's state shows it", async () => {
+test("anyone who can see the deck can reply, only edit level resolves, a comment's writer or an editor reopens, and the page's state shows it", async () => {
   const { handle } = await fixture();
   await send(handle, VIEWER, [note()]);
   const route = (action) => `/api/${DECK}/comments/c1/${action}`;
@@ -364,7 +365,9 @@ test("anyone who can see the deck can reply, only edit level resolves or reopens
   const thread = json(resolved).chat[0].hosted;
   assert.equal(thread.status, "resolved");
   assert.equal(thread.resolution.by, EDITOR.principal);
-  assert.equal((await postJson(handle, VIEWER, route("reopen"), {})).status, 403);
+  // A viewer cannot resolve, but the one who wrote the comment can take it back (question 5).
+  assert.equal(json(await postJson(handle, VIEWER, route("reopen"), {})).chat[0].hosted.status, "open");
+  await postJson(handle, EDITOR, route("resolve"), { note: "Shortened again" });
   assert.equal(json(await postJson(handle, OWNER, route("reopen"), {})).chat[0].hosted.status, "open");
 
   assert.equal((await postJson(handle, STRANGER, route("replies"), { text: "hi" })).status, 404);
@@ -629,4 +632,92 @@ test("access that comes from a group or from opening the deck to the app reaches
     "leaving the group ends access on the next request",
   );
   assert.equal((await get(handle, VIEWER, `/deck/${GROUP_DECK}/files/theme/theme.css`)).status, 404);
+});
+
+// Intent: the task's words ("the annotation card on the Edit page has a To field with @name
+// suggestions from the deck's grants; Give to my agent hands a comment to your own agent; an
+// assign event hands a comment off by @name").
+const threadsAs = async (handle, caller) =>
+  json(await get(handle, caller, `/api/${DECK}/state`, { accept: "application/json" })).chat;
+
+test("a note's To field addresses the comment; with none it goes to the owner's agent, and the page says so", async () => {
+  const { handle, store } = await fixture();
+  await send(handle, VIEWER, [
+    note({ hosted_to: "@editor@example.com", hosted_for: "person" }),
+    note({ prompt_id: "aaaaaaaa-2222-3333-4444-555555555555", prompt: "No address given" }),
+  ]);
+  const [toEditor, unaddressed] = store.listComments(OWNER, { deck: DECK, status: "all", all: true }).comments;
+  assert.deepEqual(toEditor.to, { person: "editor@example.com", for: "person" });
+  assert.deepEqual(unaddressed.to, { person: "owner@example.com", for: "agent" });
+
+  const shown = await threadsAs(handle, OWNER);
+  assert.equal(shown[0].hosted.to_label, "editor@example.com");
+  assert.equal(shown[1].hosted.to_label, "owner@example.com's agent");
+
+  const refused = await send(handle, VIEWER, [
+    note({ prompt_id: "bbbbbbbb-2222-3333-4444-555555555555", hosted_to: "@nobody-here@example.com" }),
+  ]);
+  assert.equal(refused.status, 400, "a person with no access to the deck cannot be addressed");
+});
+
+test("Give to my agent shows only where the store would accept it, and takes a comment for nobody or for you to read", async () => {
+  const { handle, store } = await fixture();
+  await send(handle, VIEWER, [
+    note({ hosted_to: "nobody" }),
+    note({
+      prompt_id: "aaaaaaaa-2222-3333-4444-555555555555",
+      prompt: "For the owner",
+      hosted_to: "@owner@example.com",
+      hosted_for: "person",
+    }),
+    note({ prompt_id: "bbbbbbbb-2222-3333-4444-555555555555", prompt: "For the owner's agent" }),
+  ]);
+  const offered = async (caller) => (await threadsAs(handle, caller)).map((entry) => entry.hosted.can_give);
+  assert.deepEqual(await offered(EDITOR), [true, false, false], "an editor may take a comment for nobody");
+  assert.deepEqual(await offered(OWNER), [true, true, false], "the owner may also take one addressed to them to read");
+  assert.deepEqual(await offered(VIEWER), [false, false, false], "a viewer has no agent that edits");
+
+  const given = await postJson(handle, EDITOR, `/api/${DECK}/comments/c1/give-to-my-agent`, {});
+  assert.equal(given.status, 200);
+  assert.equal(json(given).chat[0].hosted.to_label, "editor@example.com's agent");
+  assert.deepEqual(
+    store.listComments(EDITOR, { deck: DECK }).comments.map((thread) => thread.comment_id),
+    ["c1"],
+  );
+  const refused = await postJson(handle, EDITOR, `/api/${DECK}/comments/c2/give-to-my-agent`, {});
+  assert.equal(refused.status, 403, "someone else's comment is not taken");
+});
+
+test("Hand on is offered to a comment's writer, addressee and managers, and sends it to the named person's agent", async () => {
+  const { handle, store } = await fixture();
+  await send(handle, VIEWER, [note()]);
+  const handOn = async (caller) => (await threadsAs(handle, caller))[0].hosted.can_hand_on;
+  assert.equal(await handOn(VIEWER), true, "its writer");
+  assert.equal(await handOn(OWNER), true, "its addressee, who is also the manager");
+  assert.equal(await handOn(EDITOR), false, "an editor it is not for");
+
+  const refused = await postJson(handle, EDITOR, `/api/${DECK}/comments/c1/assign`, { to: "@editor@example.com" });
+  assert.equal(refused.status, 403);
+  const handed = await postJson(handle, VIEWER, `/api/${DECK}/comments/c1/assign`, {
+    to: "@editor@example.com",
+    for: "agent",
+  });
+  assert.equal(handed.status, 200);
+  assert.equal(json(handed).chat[0].hosted.to_label, "editor@example.com's agent");
+  assert.equal(store.listComments(OWNER, { deck: DECK }).comments.length, 0, "it left the owner's list");
+  assert.equal(store.listComments(EDITOR, { deck: DECK }).comments.length, 1);
+});
+
+test("the Edit page and its annotation script carry the people the deck names, for the To field's suggestions", async () => {
+  const { handle } = await fixture();
+  const session = sessionOf(text(await get(handle, VIEWER, `/deck/${DECK}/edit`)));
+  assert.deepEqual([...session.hosted.people].sort(), [
+    "editor@example.com",
+    "owner@example.com",
+    "viewer@example.com",
+  ]);
+  const sdk = text(await get(handle, VIEWER, `/sdk.js?key=${DECK}&artifact_revision=1&artifact_load_token=h1-7`));
+  assert.match(sdk, /"principal":"editor@example\.com","can_edit":true/);
+  assert.match(sdk, /"principal":"viewer@example\.com","can_edit":false/);
+  assert.match(text(await get(handle, VIEWER, "/chrome-client.js")), /give-to-my-agent/);
 });

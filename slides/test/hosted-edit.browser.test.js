@@ -98,7 +98,7 @@ test(
     });
     await wait(8000);
     assert.equal(
-      store.listComments(OWNER, { deck: DECK, status: "all" }).matching,
+      store.listComments(OWNER, { deck: DECK, status: "all", all: true }).matching,
       0,
       "a deck script cannot post a comment as the viewer",
     );
@@ -116,7 +116,7 @@ test(
 
     await frame.click("pierce/.lavish-send");
 
-    const comment = await until(() => store.listComments(OWNER, { deck: DECK, status: "all" }).comments[0]);
+    const comment = await until(() => store.listComments(OWNER, { deck: DECK, status: "all", all: true }).comments[0]);
     assert.equal(comment.author, "viewer@example.com");
     assert.equal(comment.element.selector, "div#slide-1 > h1");
 
@@ -158,9 +158,11 @@ test(
     );
     await viewer.keyboard.type(" on two lines");
     await viewer.click("#chatLog .hosted-reply-form:not([hidden]) button[type=submit]");
-    await until(() => store.listComments(OWNER, { deck: DECK, status: "all" }).comments[0].replies.length === 1);
+    await until(
+      () => store.listComments(OWNER, { deck: DECK, status: "all", all: true }).comments[0].replies.length === 1,
+    );
     assert.equal(
-      store.listComments(OWNER, { deck: DECK, status: "all" }).comments[0].replies[0].text,
+      store.listComments(OWNER, { deck: DECK, status: "all", all: true }).comments[0].replies[0].text,
       "It wraps on two lines",
     );
     await wait(1000);
@@ -174,6 +176,14 @@ test(
     // An agent takes the comment up over MCP: the page names whose agent has it, and the comment is
     // still unresolved, so the editor is offered Resolve, not Reopen. The editor's page sat in a
     // background tab, whose slower poll may already be scheduled, hence the longer wait.
+    // The comment is for the owner's agent, so the editor's agent takes it only once the owner hands it on.
+    await store.assignComment({
+      caller: OWNER,
+      deck: DECK,
+      comment_id: comment.comment_id,
+      to: "@editor@example.com",
+      forWhom: "agent",
+    });
     await store.claimComment({
       caller: { principal: "editor@example.com" },
       deck: DECK,
@@ -213,7 +223,9 @@ test(
         if (button.textContent === "Resolve") /** @type {HTMLElement} */ (button).click();
       }
     });
-    await until(() => store.listComments(OWNER, { deck: DECK, status: "all" }).comments[0].status === "resolved");
+    await until(
+      () => store.listComments(OWNER, { deck: DECK, status: "all", all: true }).comments[0].status === "resolved",
+    );
     // The viewer's open page picks the resolution up without a reload. A page in a background tab
     // polls a quarter as often, and a poll it scheduled there still runs late, so the viewer comes
     // to the front first and gets that longer wait.
