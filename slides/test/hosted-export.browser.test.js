@@ -6,6 +6,7 @@
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { createServer as createTcpServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -197,6 +198,16 @@ test(
     await new Promise((resolve) => canary.listen({ port: 0, host: "127.0.0.1" }, () => resolve(undefined)));
     t.after(() => canary.close());
     const { port } = /** @type {import("node:net").AddressInfo} */ (canary.address());
+    // A WebSocket handshake never passes through request interception, so this listener counts any
+    // connection at all: a deck script that reaches it has left the job.
+    let socketHits = 0;
+    const listener = createTcpServer((socket) => {
+      socketHits += 1;
+      socket.destroy();
+    });
+    await new Promise((resolve) => listener.listen({ port: 0, host: "127.0.0.1" }, () => resolve(undefined)));
+    t.after(() => listener.close());
+    const socketPort = /** @type {import("node:net").AddressInfo} */ (listener.address()).port;
     const outside = mkdtempSync(path.join(tmpdir(), "hosted-export-outside-"));
     t.after(() => rmSync(outside, { recursive: true, force: true }));
     const secret = path.join(outside, "secret.txt");
@@ -229,6 +240,17 @@ document.addEventListener("DOMContentLoaded", () => {
   frame.src = net + "?frame";
   document.body.append(frame);
   window.open(net + "?popup");
+  new WebSocket("ws://127.0.0.1:${socketPort}/page").onerror = () => {};
+  const worker = new Worker(
+    URL.createObjectURL(
+      new Blob([
+        \`fetch(\${JSON.stringify(secret)}).then((r) => r.text()).then((v) => fetch(\${JSON.stringify(net + "?worker=")} + v)).catch(() => {});
+        fetch(\${JSON.stringify(net + "?workerfetch")}).catch(() => {});
+        new WebSocket("ws://127.0.0.1:${socketPort}/worker").onerror = () => {};\`,
+      ]),
+    ),
+  );
+  worker.onerror = () => {};
 });
 </script>`;
     const slides = `<div class="slide" id="slide-1"><h1>Start</h1></div>
@@ -243,6 +265,7 @@ document.addEventListener("DOMContentLoaded", () => {
     // The page's other attempts (fetch, image, frame, popup) are asynchronous; give them time to land.
     await new Promise((resolve) => setTimeout(resolve, 1500));
     assert.deepEqual(hits, [], "no request left the job for the network");
+    assert.equal(socketHits, 0, "no WebSocket, from the page or a worker, reached a listener");
   },
 );
 

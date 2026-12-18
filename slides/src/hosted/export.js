@@ -86,6 +86,22 @@ function isRecordingDocument(file) {
   );
 }
 
+/**
+ * Flags that cut a job's Chrome off from every network, loopback and address literals included:
+ * all of its traffic goes to a proxy address that answers nothing. Request interception cannot do
+ * this alone, since WebSocket handshakes (from a page or a worker) never pass through it.
+ */
+export const NO_NETWORK_ARGS = Object.freeze(["--proxy-server=127.0.0.1:9", "--proxy-bypass-list=<-loopback>"]);
+
+/**
+ * Launch the Chrome a hosted job renders with. A platform that ships its own Chrome passes its
+ * `executablePath` and any flags it needs; the no-network flags are always added.
+ * @param {{ executablePath?: string, args?: string[] }} [options]
+ */
+export function launchHostedBrowser({ executablePath, args = [] } = {}) {
+  return launchBrowser({ executablePath, args: [...args, ...NO_NETWORK_ARGS] });
+}
+
 /** Every spelling of these folders, longest first, so a longer path is cleaned before its parent. */
 function folderNames(...dirs) {
   const names = new Set(dirs);
@@ -140,11 +156,12 @@ export function confineBrowser(browser, deckDir) {
  *   now?: () => number,
  *   tmpRoot?: string,
  * }} options `launch` starts the Chrome a job renders with; the default finds one on the
- *   machine, and a platform that ships its own names it here.
+ *   machine, and a platform that ships its own passes `() => launchHostedBrowser({ executablePath })`,
+ *   which keeps the Chrome off the network; a `launch` that does not is a hosted job with network.
  */
 export function createHostedExporter({
   store,
-  launch = () => launchBrowser(),
+  launch = () => launchHostedBrowser(),
   exportImpl = exportDeck,
   limits = {},
   now = Date.now,
