@@ -216,12 +216,12 @@ test("an address that does not decode is no such deck, not an error", async () =
 
 test("a write from another site is refused on /mcp and publish, whichever header says so, and stores nothing", async () => {
   const { handle, store } = await fixture();
-  const publish = (extra) =>
+  const publish = (extra, id = DECK) =>
     postJson(
       handle,
       EDITOR,
-      `/api/decks/${DECK}/versions`,
-      { files: deckFiles().map((file) => ({ path: file.path, base64: file.bytes.toString("base64") })) },
+      `/api/decks/${id}/versions`,
+      { adopt: true, files: deckFiles().map((file) => ({ path: file.path, base64: file.bytes.toString("base64") })) },
       extra,
     );
   const refused = [
@@ -252,5 +252,5 @@ test("a write from another site is refused on /mcp and publish, whichever header
   for (const extra of allowed) {
     assert.equal((await mcpComment(handle, VIEWER, extra)).status, 200, JSON.stringify(extra));
   }
-  assert.equal((await publish({ origin: ORIGIN })).status, 200);
+  assert.equal((await publish({ origin: ORIGIN }, "fresh-deck")).status, 201);
 });

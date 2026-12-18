@@ -45,7 +45,7 @@ import {
   editPage,
   reviewDocument,
 } from "./review-page.js";
-import { PUBLISH_LIMITS, assertDeckFilePath, notFound } from "./deck-store.js";
+import { PUBLISH_LIMITS, assertDeckFilePath, heldFields, notFound } from "./deck-store.js";
 
 // Base64 grows a body by a third; leave room for the JSON around the files.
 export const MAX_BODY_BYTES = Math.ceil(PUBLISH_LIMITS.maxBytes * 1.4) + 64 * 1024;
@@ -681,7 +681,7 @@ export function createHostedServer({
             title: meta.title,
             owner: meta.owner,
             access: levelFor(caller, meta),
-            source: meta.source ?? "local",
+            ...heldFields(meta),
             slides: meta.versions.at(-1).slides.length,
             version: meta.versions.at(-1).version,
             published_at: meta.versions.at(-1).published_at,
@@ -692,6 +692,14 @@ export function createHostedServer({
       const publish = /^\/api\/decks\/([^/]+)\/versions$/.exec(pathname);
       if (publish && method === "POST") {
         const request = parseJson(body);
+        // Every publish puts the deck in the app, and only a client that writes deck.json's `hosted` pointer
+        // sends `adopt: true`. An older client would leave a folder that looks local while the app holds the deck.
+        if (request.adopt !== true) {
+          throw new AxiError(
+            "This slidewright is too old to publish into the app: update slidewright, then run `deck hosted publish` again",
+            "VALIDATION_ERROR",
+          );
+        }
         const { grants, revoke } = parseAccessChange({ grants: request.grants });
         if (revoke.length)
           throw new AxiError("A publish only adds grants; use the access route to remove one", "VALIDATION_ERROR");
@@ -701,13 +709,12 @@ export function createHostedServer({
           files: decodeFiles(request.files),
           grants,
           title: typeof request.title === "string" ? request.title : undefined,
-          adopt: request.adopt === true,
           note: typeof request.note === "string" ? request.note : undefined,
         });
         return json(result.created ? 201 : 200, {
           deck: result.meta.id,
           title: result.meta.title,
-          source: result.meta.source ?? "local",
+          source: "hosted",
           version: result.version,
           slides: result.slides.length,
           owner: result.meta.owner,

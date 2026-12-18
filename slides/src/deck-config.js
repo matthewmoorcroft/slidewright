@@ -157,7 +157,7 @@ export function normalizeDeckConfig(raw, file) {
     throw invalid("values must name a JSON file, relative to the deck folder", file);
   }
   // `hosted` names the hosting app that holds the deck's source (hosted/publish.js): present only
-  // after `deck hosted adopt`, and absent for a deck whose source is this folder.
+  // after `deck hosted publish`, and absent for a local deck, whose source is this folder.
   const hosted = normalizeHosted(raw.hosted, file);
   // Validated here so a broken rule or structure is reported once, when the deck is read; the
   // rules stay as written (rules.js merges them with the other layers).

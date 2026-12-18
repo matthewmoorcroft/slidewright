@@ -1,13 +1,12 @@
-// `deck hosted`: a deck's source is either its own folder (deck.json has no `hosted` field) or a
-// hosting app (`hosted: { url, id }`), whose newest version is the deck.
+// `deck hosted`: a deck is either local (deck.json has no `hosted` field: this folder is its
+// source) or in the app (`hosted: { url, id }`), whose newest version is the deck.
 //
-//   publish   upload a copy of a local deck for review (deck.html, deck.json, theme/ and the files
-//             its slides use) as a new version; the folder stays the source
-//   adopt     publish a local deck and make the app its source: its newest version is the deck,
-//             and it changes only through the app's MCP tools
+//   publish   put a local deck in the app (deck.html, deck.json, theme/ and the files its slides
+//             use): the only way in. The app becomes the source, and the deck changes only
+//             through the app. `adopt` is another name for it
 //   pull      bring this folder to the newest hosted version. The folder is a working copy: for
 //             checks and exports, and for reading slides while an agent edits through MCP
-//   poll      (`deck poll` on an adopted deck) wait for comments nobody has taken up
+//   poll      (`deck poll` on a deck in the app) wait for comments nobody has taken up
 //   decks, who, share, unshare, remove   find a deck and manage who has access
 //
 // Everything goes over HTTPS with the person's own bearer token.
@@ -282,14 +281,16 @@ function hostedDeckJson(bytes) {
 }
 
 /**
- * `deck hosted adopt <deck>`: publish this deck and make the app hold its newest version. The
- * folder's deck.json gains `hosted: { url, id }`; the app then changes the deck only through its
- * MCP tools, and this folder is a working copy that `pull` brings up to date.
+ * `deck hosted publish <deck>` (or `adopt`): put this deck in the app, which then holds its newest
+ * version. The folder's deck.json gains `hosted: { url, id }`; the app then changes the deck only
+ * through its MCP tools, and this folder is a working copy that `pull` brings up to date. A deck an
+ * earlier build published as a review copy has no `hosted` field here and the same id, so its
+ * owner's publish turns that copy into the app-held deck.
  */
-async function adopt(positional, flags, { fetchImpl, token }) {
+async function publish(positional, flags, { fetchImpl, token }) {
   const deckDir = deckDirFor(positional[0]);
   if (hostedOf(deckDir)) {
-    throw new AxiError("This deck is already hosted: the app holds its source", "VALIDATION_ERROR", [
+    throw new AxiError("This deck is already hosted: its source is the app", "VALIDATION_ERROR", [
       `Run \`${DECK_COMMAND} hosted pull ${positional[0] ?? "."}\` to bring this folder to the newest version`,
     ]);
   }
@@ -319,6 +320,7 @@ async function adopt(positional, flags, { fetchImpl, token }) {
       body: {
         title: flags.title,
         grants,
+        // The app refuses a publish without it: only a client that writes the `hosted` pointer below may put a deck in.
         adopt: true,
         note: flags.note,
         files: upload.map((file) => ({ path: file.path, base64: file.bytes.toString("base64") })),
@@ -326,7 +328,7 @@ async function adopt(positional, flags, { fetchImpl, token }) {
     });
     collected = { ...collected, files: upload };
   } catch (error) {
-    // Not adopted: the folder goes back to being the source.
+    // Not published: the folder goes back to being the source.
     editDeckJson(deckDir, (raw) => {
       delete raw.hosted;
       return { write: true };
@@ -341,13 +343,13 @@ async function adopt(positional, flags, { fetchImpl, token }) {
     files: Object.fromEntries(published.map((file) => [file.path, sha256(file.bytes)])),
   });
   return {
-    adopted: result,
+    published: result,
     hosted: { url, id },
     files: published.length,
     ...(stamped.stamped ? { slide_ids_added: stamped.stamped } : {}),
     ...(collected.skipped.length ? { kept_local: collected.skipped } : {}),
     mcp: `${url}/mcp`,
-    next_step: `The app now holds the deck. Change it with the app's MCP tools (read_deck, apply_ops, write_slide); this folder is a working copy: \`${DECK_COMMAND} hosted pull\` brings it to the newest version`,
+    next_step: `The app now holds the deck and this folder is no longer its source. Change it with the app's MCP tools (read_deck, apply_ops, write_slide); this folder is a working copy: \`${DECK_COMMAND} hosted pull\` brings it to the newest version`,
   };
 }
 
@@ -363,7 +365,7 @@ async function pull(positional, flags, switches, { fetchImpl, token }) {
   const id = flags.id ?? known?.id;
   if (!id) {
     throw new AxiError("No hosted deck named", "VALIDATION_ERROR", [
-      `Run it in a deck folder that was adopted, or pass --id <id> (and --url <app>); \`${DECK_COMMAND} hosted decks\` lists them`,
+      `Run it in a deck folder that was published, or pass --id <id> (and --url <app>); \`${DECK_COMMAND} hosted decks\` lists them`,
     ]);
   }
   const url = hostedUrl(flags.url, known?.url);
@@ -371,8 +373,9 @@ async function pull(positional, flags, switches, { fetchImpl, token }) {
   const manifest = await call(url, `/api/decks/${encodeURIComponent(id)}/manifest`, bearer, { fetchImpl });
   if (manifest.source !== "hosted") {
     throw new AxiError(
-      `${id} is a review copy: its source is its owner's folder, so there is nothing to pull`,
+      `${id} is a review copy: its source is still its owner's folder, so there is nothing to pull`,
       "VALIDATION_ERROR",
+      ["Its owner makes the app hold it with `deck hosted publish`; then pull works"],
     );
   }
   const state = readSync(deckDir);
@@ -489,7 +492,7 @@ const POLL_DEFAULT_MS = 30 * 60 * 1000;
 const POLL_WAIT_SECONDS = 20;
 
 /**
- * `deck poll` on an adopted deck: wait until a comment nobody has taken up arrives, and return
+ * `deck poll` on a deck in the app: wait until a comment nobody has taken up arrives, and return
  * it. A comment an agent has claimed does not wake it again; `--timeout-ms` ends the wait. Only
  * comments for the caller's own agent wake it, unless `--all`.
  * @param {string} deckDir
@@ -566,7 +569,7 @@ export async function runHosted(args, { fetchImpl = fetch, run = spawnSync } = {
     }
     return authorizationHeaderJson(token());
   }
-  if (action === "adopt") return adopt(positional, flags, { fetchImpl, token });
+  if (action === "publish" || action === "adopt") return publish(positional, flags, { fetchImpl, token });
   if (action === "pull") return pull(positional, flags, switches, { fetchImpl, token });
   const named = positional[0] && existsSync(path.resolve(positional[0])) ? hostedOf(deckDirFor(positional[0])) : null;
   const url = hostedUrl(flags.url, named?.url);
@@ -575,38 +578,6 @@ export async function runHosted(args, { fetchImpl = fetch, run = spawnSync } = {
   }
   if (action === "decks") {
     return { url, ...(await call(url, "/api/decks", token(), { fetchImpl })) };
-  }
-  if (action === "publish") {
-    const deckDir = deckDirFor(positional[0]);
-    if (hostedOf(deckDir)) {
-      throw new AxiError(
-        "This deck's source is the app, so a whole-deck publish would overwrite other people's slide edits",
-        "VALIDATION_ERROR",
-        [
-          `Change it with the app's apply_ops and write_slide tools; \`${DECK_COMMAND} hosted pull\` brings this folder up to date`,
-        ],
-      );
-    }
-    const grants = grantList(flags.grant).map(parseGrant);
-    // The browser and the hosting app read deck.html, which a split deck builds first.
-    if (isSplitDeck(deckDir)) buildSplitDeck(deckDir);
-    const { files, skipped } = collectDeckFiles(deckDir);
-    const id = flags.id ?? hostedDeckId(deckDir);
-    const result = await call(url, `/api/decks/${encodeURIComponent(id)}/versions`, token(), {
-      method: "POST",
-      fetchImpl,
-      body: {
-        title: flags.title,
-        grants,
-        files: files.map((file) => ({ path: file.path, base64: file.bytes.toString("base64") })),
-      },
-    });
-    return {
-      published: result,
-      files: files.length,
-      ...(skipped.length ? { kept_local: skipped } : {}),
-      mcp: `${url}/mcp`,
-    };
   }
   if (action === "who") {
     const id = hostedIdFor(positional, flags);
@@ -658,6 +629,6 @@ export async function runHosted(args, { fetchImpl = fetch, run = spawnSync } = {
     };
   }
   throw new AxiError(`Unknown hosted action: ${action ?? "(none)"}`, "VALIDATION_ERROR", [
-    `Run \`${DECK_COMMAND} hosted adopt|pull|publish|decks|who|share|unshare|remove|mcp|token\`; see \`${DECK_COMMAND} --help\``,
+    `Run \`${DECK_COMMAND} hosted publish|pull|decks|who|share|unshare|remove|mcp|token\`; see \`${DECK_COMMAND} --help\``,
   ]);
 }

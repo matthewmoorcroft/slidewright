@@ -1,7 +1,8 @@
 // The hosting app's decks: the versions of each deck, who may see and edit them, and their
-// comments, kept in a file store the app alone writes. A deck's source is either its owner's local
-// folder (the deck was published as a review copy) or the app itself (`source: "hosted"`, after
-// `deck hosted adopt`), where agents change it only through `change` and `restoreVersion`.
+// comments, kept in a file store the app alone writes. A deck's source is the app itself
+// (`source: "hosted"`, set by every publish), where agents change it only through `change` and
+// `restoreVersion`. A record with no `source` is a review copy that an earlier build stored: it
+// stays viewable, with a notice, until its owner publishes it again.
 //
 //   decks/<id>/meta.json          title, owner, grants, open_to_app, source, versions. It is the
 //                                 commit point: a version counts once the record naming it is
@@ -69,6 +70,15 @@ export const DECK_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
 export const PUBLISH_LIMITS = { maxFiles: 400, maxBytes: 24 * 1024 * 1024 };
 export const ACCESS_LIMITS = { maxGrants: 200 };
 const META_FILE = "meta.json";
+
+/** How a deck is held: `hosted` (the app is its source) or `review-copy` (an earlier build's copy; the owner's folder is still its source). */
+export const deckSource = (meta) => (meta?.source === "hosted" ? "hosted" : "review-copy");
+export const REVIEW_COPY_HINT = "Its owner makes the app hold it with `deck hosted publish`";
+/** Shown beside a review copy wherever a deck is listed or read, until its owner publishes it again. */
+export const REVIEW_COPY_NOTICE = `This deck is a review copy: its source is still its owner's folder, and nobody can change it here. ${REVIEW_COPY_HINT}, after which the app holds the deck and people and agents edit it here.`;
+/** The listing fields that say how a deck is held; a review copy also carries its notice. */
+export const heldFields = (meta) =>
+  deckSource(meta) === "hosted" ? { source: "hosted" } : { source: "review-copy", notice: REVIEW_COPY_NOTICE };
 
 export function notFound(what = "deck") {
   return new AxiError(`No such ${what}`, "NOT_FOUND", ["Call list_decks for the decks you can see"]);
@@ -422,9 +432,9 @@ export function createDeckStore(files, { now = () => new Date(), maxEvents = COM
     }
     if (entry.meta.source !== "hosted") {
       throw new AxiError(
-        "This deck's source is its owner's local folder, so the app does not change it",
+        "This deck is a review copy: its source is still its owner's folder, so the app does not change it until its owner runs `deck hosted publish`",
         "VALIDATION_ERROR",
-        ["The owner can make the app its source with `deck hosted adopt`"],
+        [REVIEW_COPY_HINT],
       );
     }
     entry.slides ??= readPublishedSlides(entry.html);
@@ -602,20 +612,22 @@ export function createDeckStore(files, { now = () => new Date(), maxEvents = COM
       return {
         deck: entry.meta.id,
         version: record.version,
-        source: entry.meta.source ?? "local",
+        ...heldFields(entry.meta),
         files: [...entry.list].sort().map(([path, file]) => ({ path, bytes: file.bytes, sha256: file.sha256 })),
       };
     },
 
     /**
-     * Publish a version of the whole deck. A new id makes the caller its owner; an existing one
-     * needs CAN_EDIT, and changing its grants needs CAN_MANAGE. A caller who cannot see the deck
-     * is told it does not exist, the same answer as for a missing deck. With `adopt`, the app
-     * becomes the deck's source: from then on the deck changes only through `change` and
-     * `restoreVersion`, and a whole-deck publish is refused.
+     * Publish a deck into the app: the only way in. The app becomes the deck's source, so from
+     * then on the deck changes only through `change` and `restoreVersion`, and a whole-deck
+     * publish of it is refused. A new id makes the caller its owner; a review copy that an
+     * earlier build stored becomes app-held by its owner's publish (it needs CAN_MANAGE, because
+     * the owner's folder stops being the source), and changing grants needs CAN_MANAGE too. A
+     * caller who cannot see the deck is told it does not exist, the same answer as for a missing
+     * deck. `adopt` is accepted and means nothing more: every publish does what it asked for.
      * @param {{ caller: { principal: string, name?: string }, id: string, files: { path: string, bytes: Buffer }[], grants?: { principal: string, level: string }[], title?: string, adopt?: boolean, note?: string }} request
      */
-    publish({ caller, id, files: published, grants = [], title, adopt = false, note }) {
+    publish({ caller, id, files: published, grants = [], title, note }) {
       return serial(async () => {
         if (!caller?.principal) throw new AxiError("Publishing needs a signed-in caller", "AUTH_ERROR");
         const deckId = assertDeckId(id);
@@ -627,26 +639,19 @@ export function createDeckStore(files, { now = () => new Date(), maxEvents = COM
           if (left && isRemovedRecord(left)) await purge(deckId);
         }
         if (existing && !can(caller, existing, "read")) throw notFound();
-        if (existing && !can(caller, existing, "publish")) {
-          throw new AxiError("Publishing a new version needs CAN_EDIT on this deck", "FORBIDDEN");
-        }
         if (existing?.source === "hosted") {
           throw new AxiError(
-            adopt
-              ? "This deck is already hosted: the app holds its source"
-              : "This deck's source is the app, so a whole-deck publish would overwrite other people's slide edits",
+            "This deck is already in the app: its source is the app, so a whole-deck publish would overwrite other people's slide edits",
             "VALIDATION_ERROR",
             ["Read it with `deck hosted pull`, and change it with the app's apply_ops and write_slide tools"],
           );
         }
-        if (existing && adopt && !can(caller, existing, "manage")) {
+        // Only a review copy reaches here, and the owner's folder stops being its source.
+        if (existing && !can(caller, existing, "manage")) {
           throw new AxiError(
-            "Making the app a deck's source needs CAN_MANAGE on this deck: its owner's folder stops being the source",
+            "Making the app hold a review copy needs CAN_MANAGE on this deck: its owner's folder stops being the source",
             "FORBIDDEN",
           );
-        }
-        if (existing && grants.length && !can(caller, existing, "manage")) {
-          throw new AxiError("Changing who has access needs CAN_MANAGE on this deck", "FORBIDDEN");
         }
         if (!published.length || published.length > PUBLISH_LIMITS.maxFiles) {
           throw new AxiError(`A publish holds 1 to ${PUBLISH_LIMITS.maxFiles} files`, "VALIDATION_ERROR");
@@ -667,11 +672,11 @@ export function createDeckStore(files, { now = () => new Date(), maxEvents = COM
         const html = deckFile.bytes.toString("utf8");
         const slides = readPublishedSlides(html);
         if (!slides.length) throw new AxiError("The deck has no slides", "VALIDATION_ERROR");
-        if (adopt && slides.some((slide) => !slide.slide_id)) {
+        if (slides.some((slide) => !slide.slide_id)) {
           throw new AxiError(
             "Every slide needs a data-slide-id before the app can hold the deck: edits and comments name slides by it",
             "VALIDATION_ERROR",
-            ["Run `deck stamp-ids <deck>`, then adopt again"],
+            ["Run `deck stamp-ids <deck>`, then publish again"],
           );
         }
 
@@ -690,7 +695,7 @@ export function createDeckStore(files, { now = () => new Date(), maxEvents = COM
             owner,
             grants: nextGrants,
             ...(existing?.open_to_app ? { open_to_app: existing.open_to_app } : {}),
-            ...(adopt ? { source: "hosted" } : {}),
+            source: "hosted",
             versions: existing?.versions ?? [],
           },
           caller,
@@ -698,8 +703,8 @@ export function createDeckStore(files, { now = () => new Date(), maxEvents = COM
           replace,
           drop,
           previous: entry?.list ?? null,
-          action: adopt ? "adopt" : "publish",
-          note: cleanNote(note, adopt ? "Adopted from a local deck" : "Published a copy"),
+          action: "publish",
+          note: cleanNote(note, existing ? "Review copy now held by the app" : "Published from a local deck"),
         });
         return { meta: committed.meta, slides: committed.slides, version: committed.version, created: !existing };
       });

@@ -16,6 +16,7 @@ import { writeSlideProducer } from "../src/hosted/edits.js";
 import { bandVersions } from "../src/hosted/history-bands.js";
 import { formatTime } from "../src/hosted/history-page.js";
 import { callerFromHeaders, createHostedServer } from "../src/hosted/server.js";
+import { loadAsReviewCopy } from "./hosted-review-copy.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const SAMPLE = readFileSync(path.join(root, "examples/cleaner-air/deck.html"), "utf8");
@@ -150,7 +151,7 @@ test("restore makes the chosen version a new version signed by the person, and t
     [
       [3, "editor@example.com", "restore", 1],
       [2, "editor@example.com", "write_slide", undefined],
-      [1, "owner@example.com", "adopt", undefined],
+      [1, "owner@example.com", "publish", undefined],
     ],
   );
   assert.doesNotMatch(store.workingCopy(EDITOR, DECK).html, /Rewritten by the editor/);
@@ -237,9 +238,14 @@ test("a version that does not exist or a slide past the end is not found", async
   }
 });
 
-test("a deck whose source is the owner's folder has no history in the app", async () => {
-  const store = createDeckStore(memoryFiles(), { now: tick });
-  await store.publish({ caller: OWNER, id: DECK, files: [{ path: "deck.html", bytes: Buffer.from(SAMPLE) }] });
+test("a review copy, whose source is still the owner's folder, has no history in the app", async () => {
+  const files = memoryFiles();
+  await createDeckStore(files, { now: tick }).publish({
+    caller: OWNER,
+    id: DECK,
+    files: [{ path: "deck.html", bytes: Buffer.from(SAMPLE) }],
+  });
+  const store = await loadAsReviewCopy(files, DECK, { now: tick });
   const { handle } = createHostedServer({
     store,
     identify: (headers) => callerFromHeaders(headers, ["x-forwarded-email"]),
@@ -247,7 +253,7 @@ test("a deck whose source is the owner's folder has no history in the app", asyn
   });
   const answer = await get(handle, OWNER, `/deck/${DECK}/history`);
   assert.equal(answer.status, 400);
-  assert.match(text(answer), /owner&#39;s local folder/);
+  assert.match(text(answer), /review copy: its source is still its owner&#39;s folder/);
 });
 
 test("a time is written the same for every reader", () => {

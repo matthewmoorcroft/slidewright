@@ -5,7 +5,7 @@
 // check, before any request reaches this module.
 //
 //   CAN_VIEW    see the deck, its slides and its comments, and comment and reply
-//   CAN_EDIT    also resolve and reopen comments, and publish a new version of the deck
+//   CAN_EDIT    also resolve and reopen comments, and change the deck in the app (its MCP tools)
 //   CAN_MANAGE  also change who has access, and remove the deck
 //
 // The highest level a caller holds wins. A caller without one is told the deck does not exist, so

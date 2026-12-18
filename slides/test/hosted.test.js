@@ -140,20 +140,21 @@ test("the store: publish creates, versions, survives a reload, and hides decks f
   );
   await assert.rejects(
     store.publish({ caller: VIEWER, id: "cleaner-air-1234abcd", files: deckFiles() }),
-    /needs CAN_EDIT/,
+    /source is the app/,
   );
+  // Once the app holds the deck, a second whole-deck publish would overwrite other people's edits.
   await assert.rejects(
-    store.publish({
-      caller: EDITOR,
-      id: "cleaner-air-1234abcd",
-      files: deckFiles(),
-      grants: [{ principal: "x@example.com", level: "CAN_VIEW" }],
-    }),
-    /needs CAN_MANAGE/,
+    store.publish({ caller: EDITOR, id: "cleaner-air-1234abcd", files: deckFiles() }),
+    /source is the app/,
   );
-  const second = await store.publish({ caller: EDITOR, id: "cleaner-air-1234abcd", files: deckFiles() });
-  assert.equal(second.version, 2);
-  assert.equal(second.created, false);
+  await store.change({
+    caller: EDITOR,
+    deck: "cleaner-air-1234abcd",
+    action: "edit",
+    note: "Edited",
+    produce: ({ html }) => ({ html: `${html}\n<!-- v2 -->` }),
+  });
+  const second = store.readable(EDITOR, "cleaner-air-1234abcd");
   assert.equal(second.meta.owner, "owner@example.com");
   assert.equal(second.meta.versions[1].published_by, "editor@example.com");
   // The second version shares the unchanged theme file with the first: it holds one copy.
@@ -373,12 +374,32 @@ test("requests: identity is required, cross-site writes are refused, publish goe
 
   const files = deckFiles().map((file) => ({ path: file.path, base64: file.bytes.toString("base64") }));
   const publish = (caller, id, extra = {}) =>
-    handle({ method: "POST", url: `/api/decks/${id}/versions`, headers: as(caller), body: body({ files, ...extra }) });
+    handle({
+      method: "POST",
+      url: `/api/decks/${id}/versions`,
+      headers: as(caller),
+      body: body({ files, adopt: true, ...extra }),
+    });
+  // An older slidewright publishes without `adopt` and would leave a folder that looks local while the app holds the deck.
+  const older = await handle({
+    method: "POST",
+    url: "/api/decks/older-client/versions",
+    headers: as(OWNER),
+    body: body({ files }),
+  });
+  assert.equal(older.status, 400);
+  assert.match(parse(older).error, /update slidewright/);
+  const listed = parse(await handle({ method: "GET", url: "/api/decks", headers: as(OWNER) }));
+  assert.ok(!listed.decks.some((deck) => deck.id === "older-client"), "a refused publish stores nothing");
   assert.equal((await publish(STRANGER, "cleaner-air-1234abcd")).status, 404);
-  assert.equal((await publish(VIEWER, "cleaner-air-1234abcd")).status, 403);
-  const updated = await publish(EDITOR, "cleaner-air-1234abcd");
-  assert.equal(updated.status, 200);
-  assert.equal(parse(updated).version, 2);
+  assert.equal(
+    (await publish(VIEWER, "cleaner-air-1234abcd")).status,
+    400,
+    "the deck is in the app: nobody republishes it",
+  );
+  const again = await publish(EDITOR, "cleaner-air-1234abcd");
+  assert.equal(again.status, 400, "a deck the app holds takes no whole-deck publish");
+  assert.match(parse(again).error, /source is the app/);
   const created = await publish(STRANGER, "strangers-own-deck", {
     grants: [{ principal: "viewer@example.com", level: "view" }],
   });
@@ -391,7 +412,7 @@ test("requests: identity is required, cross-site writes are refused, publish goe
         method: "POST",
         url: "/api/decks/y/versions",
         headers: as(OWNER),
-        body: body({ files: [{ path: "../deck.html", base64: "" }] }),
+        body: body({ adopt: true, files: [{ path: "../deck.html", base64: "" }] }),
       })
     ).status,
     400,
@@ -510,8 +531,11 @@ test("deck hosted publish posts the deck with the token, and decks lists", async
   });
   assert.deepEqual(listed.decks, []);
 
+  const insecure = mkdtempSync(path.join(os.tmpdir(), "hosted-run-"));
+  t.after(() => rmSync(insecure, { recursive: true, force: true }));
+  writeFileSync(path.join(insecure, "deck.html"), SAMPLE);
   await assert.rejects(
-    runHosted(["publish", dir, "--url", "http://review.example.com", "--token-command", "t"], {
+    runHosted(["publish", insecure, "--url", "http://review.example.com", "--token-command", "t"], {
       run: /** @type {any} */ (run),
     }),
     /must be https/,

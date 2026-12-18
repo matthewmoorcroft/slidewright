@@ -315,17 +315,25 @@ Export and import (the app's Export menu on Edit and each library card does the 
                                    do not carry over: the result and import-report.md list them per
                                    slide, with their text, to rebuild in the first round
 
-Hosted decks (a hosting app holds the deck for review, and can hold its source):
-  A deck's source is either this folder (deck.json has no "hosted" field) or the app (deck.json
-  "hosted": { url, id }, after \`hosted adopt\`), whose newest version is the deck.
-  hosted adopt <deck> [--url <app>] [--id <id>] [--grant <person>=view|edit|manage,…] [--title "T"] [--note "N"]
-                                   Publish the deck and make the app hold its newest version (--note
-                                   is the version's one-line note), with
-                                   your own token from ${HOSTED_TOKEN_COMMAND_ENV}. You become the
-                                   owner of a new deck; adopting an existing review copy needs manage.
-                                   Missing slide ids are added. From then on the deck changes
-                                   only through the app's MCP tools (read_deck, apply_ops,
-                                   write_slide); this folder is a working copy
+Hosted decks (a hosting app holds the deck, so people and agents edit and comment on one live version):
+  A deck is in one of two states. Local: this folder is its source (deck.json has no "hosted"
+  field). In the app: the app is its source (deck.json "hosted": { url, id }) and its newest
+  version is the deck; there is no draft and no separate edit and publish.
+  hosted publish <deck> [--url <app>] [--id <id>] [--grant <person>=view|edit|manage,…] [--title "T"] [--note "N"]
+                                   Put a local deck in the app: the only way in (\`hosted adopt\` is
+                                   another name for it). It uploads deck.html, deck.json, theme/ and
+                                   the files its slides use (never snapshots, rounds, exports,
+                                   slides/ or materials/) as the first version, with your own token
+                                   from ${HOSTED_TOKEN_COMMAND_ENV}, and --note is that version's
+                                   one-line note. You become the owner of a new deck. Missing slide
+                                   ids are added. From then on the deck changes only in the app
+                                   (the MCP tools read_deck, apply_ops, write_slide), and this
+                                   folder is a working copy.
+                                   A review copy published by an earlier version becomes app-held
+                                   when its owner (needs manage) runs this; until then it stays
+                                   viewable in the app with a notice, and cannot be changed there.
+                                   Refused for a deck already in the app, because a whole-deck
+                                   upload would overwrite other people's edits
   hosted pull [<deck>] [--id <id>] [--url <app>] [--force]
                                    Bring this folder to the newest hosted version, for \`check\`
                                    (which needs Chrome, so it runs here, not in the app) and
@@ -339,13 +347,7 @@ Hosted decks (a hosting app holds the deck for review, and can hold its source):
                                    has taken up and print it; --all also shows comments for
                                    others; --timeout-ms ends the wait. Take it up with the
                                    app's claim_comment tool
-  hosted publish <deck> [--url <app>] [--grant <person>=view|edit|manage,…] [--id <id>] [--title "T"]
-                                   Upload a review copy of a local deck (deck.html, deck.json,
-                                   theme/ and its files; never snapshots, rounds, exports,
-                                   slides/ or materials/) as a new version; the folder stays the
-                                   source. The first publish makes you the owner; later ones need
-                                   edit, and --grant needs manage. Refused for a hosted deck
-  hosted decks [--url <app>]       List the hosted decks you can see and your access to each.
+  hosted decks [--url <app>]       List the decks in the app that you can see and your access to each.
                                    --url defaults to ${HOSTED_URL_ENV}
   hosted who <deck> [--url <app>]  Who holds what on a hosted deck: the owner, each person and
                                    group, and whether it is open to everyone who can open the

@@ -1,4 +1,4 @@
-// The hosted-source journey over real HTTP and the real command line: an owner adopts a deck, two
+// The hosted-source journey over real HTTP and the real command line: an owner publishes a deck, two
 // agents change it through the app's MCP tools, the owner's folder pulls the newest version, and a
 // comment is polled, claimed and resolved. The app runs on a loopback port with its files on a
 // real folder; people are named by the bearer token (an email), the way a platform's proxy would
@@ -15,8 +15,9 @@ import { fileURLToPath } from "node:url";
 import { decode } from "@toon-format/toon";
 
 import { createDeckStore } from "../src/hosted/deck-store.js";
-import { folderFiles } from "../src/hosted/files.js";
+import { folderFiles, memoryFiles } from "../src/hosted/files.js";
 import { createHostedServer } from "../src/hosted/server.js";
+import { loadAsReviewCopy } from "./hosted-review-copy.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const CLI = path.join(root, "bin/slidewright.js");
@@ -30,8 +31,8 @@ const VIEWER = "viewer@example.com";
 let listener;
 let url;
 
-before(async () => {
-  const store = createDeckStore(folderFiles(path.join(work, "app")));
+/** Serve a store over HTTP on a loopback port, naming people by their bearer token. */
+async function serve(store) {
   const app = createHostedServer({
     store,
     identify: (headers) => {
@@ -40,7 +41,7 @@ before(async () => {
     },
     serverInfo: { name: "journey", version: "0" },
   });
-  listener = http.createServer((request, response) => {
+  const server = http.createServer((request, response) => {
     const chunks = [];
     request.on("data", (chunk) => chunks.push(chunk));
     request.on("end", async () => {
@@ -54,8 +55,12 @@ before(async () => {
       response.end(answer.body);
     });
   });
-  await new Promise((resolve) => listener.listen(0, "127.0.0.1", resolve));
-  url = `http://127.0.0.1:${/** @type {import("node:net").AddressInfo} */ (listener.address()).port}`;
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(undefined)));
+  return { server, url: `http://127.0.0.1:${/** @type {import("node:net").AddressInfo} */ (server.address()).port}` };
+}
+
+before(async () => {
+  ({ server: listener, url } = await serve(createDeckStore(folderFiles(path.join(work, "app")))));
 });
 
 after(() => {
@@ -64,7 +69,7 @@ after(() => {
 });
 
 /** Run the real command line as `who`; resolves with the decoded output and the exit status. */
-function cli(who, args, { cwd = work } = {}) {
+function cli(who, args, { cwd = work, app = url } = {}) {
   return new Promise((resolve) => {
     const child = spawn(process.execPath, [CLI, ...args], {
       cwd,
@@ -72,7 +77,7 @@ function cli(who, args, { cwd = work } = {}) {
         ...process.env,
         SLIDEWRIGHT_STATE_DIR: stateDir,
         LAVISH_AXI_TELEMETRY: "0",
-        SLIDEWRIGHT_HOSTED_URL: url,
+        SLIDEWRIGHT_HOSTED_URL: app,
         SLIDEWRIGHT_HOSTED_TOKEN_COMMAND: `echo ${who}`,
       },
     });
@@ -94,8 +99,8 @@ function cli(who, args, { cwd = work } = {}) {
 
 let rpc = 0;
 /** Call an MCP tool as `who`; resolves with the tool's structured answer, or { error }. */
-async function tool(who, name, args) {
-  const response = await fetch(`${url}/mcp`, {
+async function tool(who, name, args, app = url) {
+  const response = await fetch(`${app}/mcp`, {
     method: "POST",
     headers: { authorization: `Bearer ${who}`, "content-type": "application/json" },
     body: JSON.stringify({ jsonrpc: "2.0", id: ++rpc, method: "tools/call", params: { name, arguments: args } }),
@@ -113,13 +118,13 @@ function freshDeck(name) {
 const ID = "journey-deck";
 let ownerDir;
 
-test("adopt publishes the deck, writes hosted into deck.json, and the app holds the newest version", async () => {
+test("publish puts the deck in the app, writes hosted into deck.json, and the app holds the newest version", async () => {
   ownerDir = freshDeck("owner-deck");
   assert.equal((await cli(OWNER, ["deck", "theme", ownerDir])).status, 0);
   const adopt = await cli(OWNER, [
     "deck",
     "hosted",
-    "adopt",
+    "publish",
     ownerDir,
     "--id",
     ID,
@@ -129,7 +134,7 @@ test("adopt publishes the deck, writes hosted into deck.json, and the app holds 
     "First version",
   ]);
   assert.equal(adopt.status, 0, adopt.stderr + adopt.stdout);
-  assert.equal(adopt.value.adopted.source, "hosted");
+  assert.equal(adopt.value.published.source, "hosted");
   assert.deepEqual(JSON.parse(readFileSync(path.join(ownerDir, "deck.json"), "utf8")).hosted, { url, id: ID });
   const read = await tool(ANNA, "read_deck", { deck: ID });
   assert.equal(read.version, 1);
@@ -143,7 +148,7 @@ test("adopt publishes the deck, writes hosted into deck.json, and the app holds 
   assert.equal(manifest.source, "hosted");
 });
 
-test("a whole-deck publish of an adopted deck is refused, and a viewer cannot read or change the source", async () => {
+test("a second publish of a deck in the app is refused, and a viewer cannot read or change the source", async () => {
   const publish = await cli(OWNER, ["deck", "hosted", "publish", ownerDir]);
   assert.notEqual(publish.status, 0);
   assert.match(publish.stderr + publish.stdout, /source is the app/);
@@ -153,6 +158,10 @@ test("a whole-deck publish of an adopted deck is refused, and a viewer cannot re
   assert.ok(op.error);
   const again = await cli(OWNER, ["deck", "hosted", "adopt", ownerDir]);
   assert.match(again.stderr + again.stdout, /already hosted/);
+  for (const name of ["publish", "adopt"]) {
+    const refused = await cli(OWNER, ["deck", "hosted", name, ownerDir]);
+    assert.notEqual(refused.status, 0, name);
+  }
 });
 
 test("two agents edit different slides and both land; a stale edit is refused naming the slide", async () => {
@@ -306,18 +315,40 @@ test("deck poll on a hosted deck wakes on a new comment, and not on a claimed on
   assert.equal(everyone.value.comments[0].to, `${ANNA}'s agent`);
 });
 
-test("a deck whose source is the folder behaves as before: publish works, and the app does not change it", async () => {
+test("a review copy from an earlier version stays viewable, then its owner's publish makes the app hold it", async () => {
   const local = freshDeck("local-deck");
   assert.equal((await cli(OWNER, ["deck", "theme", local])).status, 0);
-  const published = await cli(OWNER, ["deck", "hosted", "publish", local, "--id", "local-copy"]);
-  assert.equal(published.status, 0, published.stderr + published.stdout);
-  assert.equal(JSON.parse(readFileSync(path.join(local, "deck.json"), "utf8")).hosted, undefined);
-  assert.equal(existsSync(path.join(local, ".hosted.json")), false);
-  const read = await tool(OWNER, "read_deck", { deck: "local-copy" });
-  assert.match(read.error, /local folder/);
-  const pull = await cli(OWNER, ["deck", "hosted", "pull", local, "--id", "local-copy"]);
-  assert.notEqual(pull.status, 0);
-  assert.match(pull.stderr + pull.stdout, /review copy/);
+  // The app as an earlier version left it: the copy is there, with no source of its own.
+  const files = memoryFiles();
+  await createDeckStore(files).publish({
+    caller: { principal: OWNER },
+    id: "local-copy",
+    files: [{ path: "deck.html", bytes: readFileSync(path.join(local, "deck.html")) }],
+    grants: [{ principal: VIEWER, level: "CAN_VIEW" }],
+  });
+  const old = await serve(await loadAsReviewCopy(files, "local-copy"));
+  try {
+    const listed = await tool(VIEWER, "list_decks", {}, old.url);
+    assert.equal(listed.decks[0].source, "review-copy");
+    assert.match(listed.decks[0].notice, /review copy/);
+    assert.match((await tool(OWNER, "read_deck", { deck: "local-copy" }, old.url)).error, /review copy/);
+    const pull = await cli(OWNER, ["deck", "hosted", "pull", local, "--id", "local-copy"], { app: old.url });
+    assert.notEqual(pull.status, 0);
+    assert.match(pull.stderr + pull.stdout, /review copy/);
+    assert.equal(JSON.parse(readFileSync(path.join(local, "deck.json"), "utf8")).hosted, undefined);
+
+    const published = await cli(OWNER, ["deck", "hosted", "publish", local, "--id", "local-copy"], { app: old.url });
+    assert.equal(published.status, 0, published.stderr + published.stdout);
+    assert.deepEqual(JSON.parse(readFileSync(path.join(local, "deck.json"), "utf8")).hosted, {
+      id: "local-copy",
+      url: old.url,
+    });
+    const read = await tool(OWNER, "read_deck", { deck: "local-copy" }, old.url);
+    assert.equal(read.version, 2);
+    assert.equal((await tool(VIEWER, "list_decks", {}, old.url)).decks[0].notice, undefined);
+  } finally {
+    old.server.close();
+  }
 });
 
 test("a split working copy stays split after a pull, and its slide files hold the app's newest slides", async () => {
@@ -325,7 +356,7 @@ test("a split working copy stays split after a pull, and its slide files hold th
   assert.equal((await cli(OWNER, ["deck", "theme", split])).status, 0);
   assert.equal((await cli(OWNER, ["deck", "split", split])).status, 0);
   assert.ok(existsSync(path.join(split, "slides")));
-  const adopt = await cli(OWNER, ["deck", "hosted", "adopt", split, "--id", "split-journey"]);
+  const adopt = await cli(OWNER, ["deck", "hosted", "publish", split, "--id", "split-journey"]);
   assert.equal(adopt.status, 0, adopt.stderr + adopt.stdout);
   const { slides } = await tool(OWNER, "read_deck", { deck: "split-journey", include_html: false });
   assert.equal(slides.length, 17);
@@ -357,7 +388,7 @@ test("a pull keeps files added here, and refuses to replace a changed deck.json 
   const dir = freshDeck("keeper-deck");
   assert.equal((await cli(OWNER, ["deck", "theme", dir])).status, 0);
   writeFileSync(path.join(dir, "logo.svg"), "<svg xmlns='http://www.w3.org/2000/svg'/>");
-  assert.equal((await cli(OWNER, ["deck", "hosted", "adopt", dir, "--id", "keeper"])).status, 0);
+  assert.equal((await cli(OWNER, ["deck", "hosted", "publish", dir, "--id", "keeper"])).status, 0);
   const { slides } = await tool(OWNER, "read_deck", { deck: "keeper", include_html: false });
   const first = await tool(OWNER, "apply_ops", {
     deck: "keeper",
@@ -366,7 +397,7 @@ test("a pull keeps files added here, and refuses to replace a changed deck.json 
   });
   assert.ok(!first.error);
 
-  // A file added here after adopt is the author's own and is still there after a pull.
+  // A file added here after publishing is the author's own and is still there after a pull.
   writeFileSync(path.join(dir, "notes-to-self.md"), "remember the demo");
   const pulled = await cli(OWNER, ["deck", "hosted", "pull", dir]);
   assert.equal(pulled.status, 0, pulled.stderr + pulled.stdout);
@@ -413,7 +444,7 @@ test("a pull that changes only deck.json leaves a split working copy split", asy
   const split = freshDeck("split-motion");
   assert.equal((await cli(OWNER, ["deck", "theme", split])).status, 0);
   assert.equal((await cli(OWNER, ["deck", "split", split])).status, 0);
-  assert.equal((await cli(OWNER, ["deck", "hosted", "adopt", split, "--id", "split-motion"])).status, 0);
+  assert.equal((await cli(OWNER, ["deck", "hosted", "publish", split, "--id", "split-motion"])).status, 0);
   const before = JSON.parse(readFileSync(path.join(split, "deck.json"), "utf8")).slides;
   const done = await tool(OWNER, "apply_ops", {
     deck: "split-motion",

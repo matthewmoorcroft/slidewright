@@ -322,6 +322,16 @@ test("a demoted manager loses manage on their next request", async () => {
   assert.equal(outcome(await tool("manager", "list_slides", { deck: DECK })), "ok");
 });
 
+/** A new version of the deck, made as every change is once the app holds it. */
+const newVersion = (store, name) =>
+  store.change({
+    caller: who(name),
+    deck: DECK,
+    action: "edit",
+    note: "Edited",
+    produce: ({ html }) => ({ html: `${html}\n<!-- edited by ${name} -->` }),
+  });
+
 test("opening a deck to the app: private by default, view or edit, never manage, kept across a publish and a reload", async () => {
   const { tool, store, files } = await app();
   assert.equal((await tool("owner", "who_has_access", { deck: DECK })).structuredContent.open_to_app, null);
@@ -333,8 +343,8 @@ test("opening a deck to the app: private by default, view or edit, never manage,
   await tool("owner", "share_deck", { deck: DECK, open_to_app: "edit" });
   assert.equal(outcome(await tool("stranger", "resolve_comment", { deck: DECK, comment_id: "c1" })), "ok");
   assert.equal(outcome(await tool("stranger", "who_has_access", { deck: DECK })), "forbidden");
-  const strangerPublish = await store.publish({ caller: who("stranger"), id: DECK, files: deckFiles() });
-  assert.equal(strangerPublish.meta.open_to_app, "CAN_EDIT", "a new version keeps the setting");
+  await newVersion(store, "stranger");
+  assert.equal(store.readable(who("stranger"), DECK).meta.open_to_app, "CAN_EDIT", "a new version keeps the setting");
 
   const reloaded = createDeckStore(files);
   await reloaded.load();
@@ -371,12 +381,8 @@ test("a deck holds a bounded number of grants, however they arrive", async () =>
   const fewer = many.slice(0, 190);
   await store.changeAccess({ caller: who("owner"), deck: DECK, grants: fewer });
 
-  // A publish carries grants too, for a new deck and for a manager's new version, and obeys the same limit.
+  // A publish carries grants too, for a new deck, and obeys the same limit.
   const versionsBefore = store.access(who("owner"), DECK).access.length;
-  await assert.rejects(
-    store.publish({ caller: who("owner"), id: DECK, files: deckFiles(), grants: many.slice(190) }),
-    /at most 200 grants/,
-  );
   await assert.rejects(
     store.publish({
       caller: who("stranger"),
@@ -473,7 +479,7 @@ test("the groups hook is asked on every request, fails closed, and is the only s
 
 test("removing a deck needs CAN_MANAGE, hides it at once and deletes everything it held", async () => {
   const { request, store, files, tool } = await app();
-  await store.publish({ caller: who("owner"), id: DECK, files: deckFiles() });
+  await newVersion(store, "owner");
   const remove = (name, id = DECK) => request(name, { method: "DELETE", url: `/api/decks/${id}` });
   const before = [...files.files.keys()].filter((key) => key.startsWith(`decks/${DECK}/`));
   assert.ok(before.some((key) => key.includes("/comments/")) && before.some((key) => key.includes("/v2-")));
@@ -617,7 +623,11 @@ test("a publish carries group grants but can only add, and needs CAN_MANAGE to c
   const { request, store } = await app();
   const files = deckFiles().map((file) => ({ path: file.path, base64: file.bytes.toString("base64") }));
   const publish = (name, extra) =>
-    request(name, { method: "POST", url: "/api/decks/new-deck/versions", body: body({ files, ...extra }) });
+    request(name, {
+      method: "POST",
+      url: "/api/decks/new-deck/versions",
+      body: body({ files, adopt: true, ...extra }),
+    });
   const created = await publish("owner", { grants: [{ principal: "group:reviewers", level: "view" }] });
   assert.equal(created.status, 201);
   assert.deepEqual(parse(created).grants, [{ principal: "reviewers", kind: "group", level: "CAN_VIEW" }]);
