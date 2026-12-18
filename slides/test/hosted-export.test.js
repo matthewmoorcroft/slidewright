@@ -19,7 +19,7 @@ import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { createDeckStore, memoryFiles } from "../src/hosted/deck-store.js";
-import { allowedExportUrl, createHostedExporter } from "../src/hosted/export.js";
+import { allowedExportUrl, createHostedExporter, launchHostedBrowser } from "../src/hosted/export.js";
 import { callerFromHeaders, createHostedServer } from "../src/hosted/server.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -388,5 +388,24 @@ test("a job's page may load its own deck folder and what it makes itself, and no
     "file://remote-host/etc/passwd",
   ]) {
     assert.equal(allowedExportUrl(url, roots), false, url);
+  }
+});
+
+// A platform with no Chrome installed launches the one it ships (such as @sparticuz/chromium)
+// through its own puppeteer module (such as puppeteer-core); the job's Chrome stays off the network.
+test("a platform's own puppeteer module launches the job's Chrome with the no-network flags", async () => {
+  const launches = [];
+  const browser = { close: async () => {} };
+  const puppeteerCore = { launch: async (options) => (launches.push(options), browser) };
+  const launched = await launchHostedBrowser({
+    puppeteer: puppeteerCore,
+    executablePath: "/tmp/chromium",
+    args: ["--single-process"],
+  });
+  assert.equal(launched, browser);
+  assert.equal(launches.length, 1);
+  assert.equal(launches[0].executablePath, "/tmp/chromium");
+  for (const flag of ["--single-process", "--proxy-server=127.0.0.1:9", "--proxy-bypass-list=<-loopback>"]) {
+    assert.ok(launches[0].args.includes(flag), flag);
   }
 });

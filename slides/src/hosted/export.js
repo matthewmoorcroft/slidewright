@@ -95,11 +95,12 @@ export const NO_NETWORK_ARGS = Object.freeze(["--proxy-server=127.0.0.1:9", "--p
 
 /**
  * Launch the Chrome a hosted job renders with. A platform that ships its own Chrome passes its
- * `executablePath` and any flags it needs; the no-network flags are always added.
- * @param {{ executablePath?: string, args?: string[] }} [options]
+ * `executablePath` and any flags it needs, and the `puppeteer` module that launches it (such as
+ * puppeteer-core for @sparticuz/chromium); the no-network flags are always added.
+ * @param {{ puppeteer?: any, executablePath?: string, args?: string[] }} [options]
  */
-export function launchHostedBrowser({ executablePath, args = [] } = {}) {
-  return launchBrowser({ executablePath, args: [...args, ...NO_NETWORK_ARGS] });
+export function launchHostedBrowser({ puppeteer, executablePath, args = [] } = {}) {
+  return launchBrowser({ puppeteer, executablePath, args: [...args, ...NO_NETWORK_ARGS] });
 }
 
 /** Every spelling of these folders, longest first, so a longer path is cleaned before its parent. */
