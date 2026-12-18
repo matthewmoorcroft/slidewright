@@ -14,6 +14,7 @@ import { createDeckStore, memoryFiles } from "../src/hosted/deck-store.js";
 import { applyOpsProducer, parseItems, touchedBy, writeSlideProducer } from "../src/hosted/edits.js";
 import { PreconditionFailed, folderFiles } from "../src/hosted/files.js";
 import { readPublishedSlides } from "../src/hosted/published-deck.js";
+import { loadAsReviewCopy } from "./hosted-review-copy.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const SAMPLE = readFileSync(path.join(root, "examples/cleaner-air/deck.html"), "utf8");
@@ -40,8 +41,15 @@ const tick = () => new Date(Date.UTC(2026, 11, 14, 12, 0, clock++));
 /** @param {any} [files] */
 async function adopted(files = memoryFiles()) {
   const store = createDeckStore(files, { now: tick });
-  await store.publish({ caller: OWNER, id: ID, files: deckFiles(), grants: GRANTS, adopt: true, note: "First" });
+  await store.publish({ caller: OWNER, id: ID, files: deckFiles(), grants: GRANTS, note: "First" });
   return { files, store };
+}
+
+/** A deck an earlier build published as a review copy: viewable, with no source of its own in the app. */
+async function reviewCopy() {
+  const files = memoryFiles();
+  await createDeckStore(files, { now: tick }).publish({ caller: OWNER, id: ID, files: deckFiles(), grants: GRANTS });
+  return { files, store: await loadAsReviewCopy(files, ID, { now: tick }) };
 }
 
 const slidesOf = (store, caller = OWNER) => store.workingCopy(caller, ID).slides;
@@ -67,12 +75,12 @@ function skip(store, caller, slide, { base, note, value = true } = {}) {
   });
 }
 
-test("adopting makes the app hold the deck, signed and noted, and refuses a whole-deck publish after", async () => {
+test("publishing makes the app hold the deck, signed and noted, and refuses a whole-deck publish after", async () => {
   const { store } = await adopted();
   const [first] = store.listVersions(OWNER, ID).versions;
   assert.equal(first.version, 1);
   assert.equal(first.author, "owner@example.com");
-  assert.equal(first.action, "adopt");
+  assert.equal(first.action, "publish");
   assert.equal(first.note, "First");
   assert.equal(store.manifest(OWNER, ID).source, "hosted");
   await assert.rejects(
@@ -84,14 +92,11 @@ test("adopting makes the app hold the deck, signed and noted, and refuses a whol
   assert.throws(() => store.listVersions(VIEWER, ID), /CAN_EDIT/);
 });
 
-test("adopt refuses a deck with a slide that has no id, and stores nothing", async () => {
+test("publish refuses a deck with a slide that has no id, and stores nothing", async () => {
   const files = memoryFiles();
   const store = createDeckStore(files, { now: tick });
   const unstamped = SAMPLE.replace(/ data-slide-id="[0-9a-f]+"/, "");
-  await assert.rejects(
-    store.publish({ caller: OWNER, id: ID, files: deckFiles(unstamped), adopt: true }),
-    /data-slide-id/,
-  );
+  await assert.rejects(store.publish({ caller: OWNER, id: ID, files: deckFiles(unstamped) }), /data-slide-id/);
   assert.equal([...files.files.keys()].length, 0);
 });
 
@@ -396,7 +401,7 @@ test("a released claim opens the comment again, and a stale claim does not open 
   let at = Date.UTC(2026, 11, 14, 12, 0, 0);
   const files = memoryFiles();
   const store = createDeckStore(files, { now: () => new Date(at) });
-  await store.publish({ caller: OWNER, id: ID, files: deckFiles(), grants: GRANTS, adopt: true });
+  await store.publish({ caller: OWNER, id: ID, files: deckFiles(), grants: GRANTS });
   const [a] = slidesOf(store);
   const comment = await store.addComment({ caller: VIEWER, deck: ID, slide: a.slide_id, text: "Fix", to: "@anna" });
   await store.claimComment({ caller: ANNA, deck: ID, comment_id: comment.comment_id });
@@ -500,12 +505,11 @@ test("comments stay anchored to slide ids and are flagged when their slide chang
   assert.equal(byId[onB.comment_id].anchor.state, "deleted");
 });
 
-test("changes on a deck whose source is a local folder are refused", async () => {
-  const store = createDeckStore(memoryFiles(), { now: tick });
-  await store.publish({ caller: OWNER, id: ID, files: deckFiles(), grants: GRANTS });
+test("changes on a review copy from an earlier build are refused, and say how it becomes app-held", async () => {
+  const { store } = await reviewCopy();
   const [a] = readPublishedSlides(SAMPLE);
-  await assert.rejects(skip(store, ANNA, a), /local folder/);
-  await assert.rejects(store.restoreVersion({ caller: ANNA, deck: ID, version: 1 }), /local folder/);
+  await assert.rejects(skip(store, ANNA, a), /review copy.*deck hosted publish/s);
+  await assert.rejects(store.restoreVersion({ caller: ANNA, deck: ID, version: 1 }), /review copy/);
 });
 
 /** Rewrite a published deck as an earlier build stored it: `v<n>/` holding every file, no files.json, no dir in the record. */
@@ -537,7 +541,7 @@ test("a deck stored by an earlier build, one folder per version with no file lis
   try {
     for (const files of [memoryFiles(), folderFiles(dir)]) {
       const store = createDeckStore(files, { now: tick });
-      await store.publish({ caller: OWNER, id: ID, files: deckFiles(), grants: GRANTS, adopt: true });
+      await store.publish({ caller: OWNER, id: ID, files: deckFiles(), grants: GRANTS });
       await toOldLayout(files);
 
       const reloaded = createDeckStore(files, { now: tick });
@@ -554,19 +558,31 @@ test("a deck stored by an earlier build, one folder per version with no file lis
   }
 });
 
-test("adopting an existing review copy needs manage, so an editor cannot take its source from the owner", async () => {
-  const store = createDeckStore(memoryFiles(), { now: tick });
-  await store.publish({ caller: OWNER, id: ID, files: deckFiles(), grants: GRANTS });
-  await assert.rejects(store.publish({ caller: ANNA, id: ID, files: deckFiles(), adopt: true }), /needs CAN_MANAGE/);
-  assert.equal(store.manifest(OWNER, ID).source, "local");
-  await store.publish({ caller: OWNER, id: ID, files: deckFiles(), adopt: true });
+test("a review copy stays viewable with a notice, and only its owner's publish makes the app hold it", async () => {
+  const { store } = await reviewCopy();
+  const manifest = store.manifest(VIEWER, ID);
+  assert.equal(manifest.source, "review-copy");
+  assert.match(manifest.notice, /review copy.*deck hosted publish/s);
+  assert.equal(store.visibleDecks(VIEWER).length, 1);
+  const slide = readPublishedSlides(SAMPLE)[1].slide_id;
+  const comment = await store.addComment({ caller: VIEWER, deck: ID, slide, text: "Hi" });
+
+  await assert.rejects(store.publish({ caller: ANNA, id: ID, files: deckFiles() }), /needs CAN_MANAGE/);
+  assert.equal(store.manifest(OWNER, ID).source, "review-copy", "a refused publish changed nothing");
+
+  const done = await store.publish({ caller: OWNER, id: ID, files: deckFiles() });
+  assert.equal(done.version, 2);
   assert.equal(store.manifest(OWNER, ID).source, "hosted");
+  assert.equal(store.manifest(OWNER, ID).notice, undefined, "the notice goes with the review copy");
+  assert.equal(store.listComments(VIEWER, { deck: ID, status: "all" }).comments[0].comment_id, comment.comment_id);
+  const [first] = slidesOf(store, ANNA);
+  assert.equal((await skip(store, ANNA, first)).version, 3, "editors can now change it");
 });
 
 test("the agent that holds a claim renews it by claiming again, so work past two hours is not taken over", async () => {
   let at = Date.UTC(2026, 11, 14, 12, 0, 0);
   const store = createDeckStore(memoryFiles(), { now: () => new Date(at) });
-  await store.publish({ caller: OWNER, id: ID, files: deckFiles(), grants: GRANTS, adopt: true });
+  await store.publish({ caller: OWNER, id: ID, files: deckFiles(), grants: GRANTS });
   const comment = await store.addComment({
     caller: VIEWER,
     deck: ID,

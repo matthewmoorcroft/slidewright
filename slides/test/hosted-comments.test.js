@@ -11,6 +11,7 @@ import { COMMENT_LIMITS } from "../src/hosted/comments.js";
 import { createDeckStore, memoryFiles } from "../src/hosted/deck-store.js";
 import { MCP_TOOLS } from "../src/hosted/mcp.js";
 import { can } from "../src/hosted/permissions.js";
+import { loadAsReviewCopy } from "./hosted-review-copy.js";
 import { readPublishedSlides } from "../src/hosted/published-deck.js";
 import { callerFromHeaders, createHostedServer } from "../src/hosted/server.js";
 
@@ -34,6 +35,10 @@ function editedDeck({ drop, change }) {
   html = html.replace(changed.html, changed.html.replace(/<\/div>\s*$/, "<p>One more line</p></div>"));
   return html;
 }
+
+/** A new version of the whole deck, made the way every change is made once the app holds it. */
+const newVersion = (store, html) =>
+  store.change({ caller: OWNER, deck: DECK, action: "edit", note: "Edited", produce: () => ({ html }) });
 
 async function publishedStore() {
   const files = memoryFiles();
@@ -106,12 +111,17 @@ test("add_comment refuses bad slides, empty or oversize text, and impossible ver
   assert.equal((await store.listComments(VIEWER, { deck: DECK, status: "all" })).comments.length, 0);
 });
 
-test("a slide without an id cannot be commented on", async () => {
-  const files = memoryFiles();
-  const store = createDeckStore(files);
+test("a slide without an id cannot be commented on, and a publish of one is refused", async () => {
   const html =
     '<div class="slide"><h1>No id here</h1></div><div class="slide" data-slide-id="s2"><h1>Has one</h1></div>';
-  await store.publish({ caller: OWNER, id: "plain", files: deckFiles(html) });
+  await rejects(
+    () => createDeckStore(memoryFiles()).publish({ caller: OWNER, id: "plain", files: deckFiles(html) }),
+    /needs a data-slide-id/,
+  );
+  // Only a review copy stored by an earlier build can still hold such a slide.
+  const files = memoryFiles();
+  await createDeckStore(files).publish({ caller: OWNER, id: "plain", files: deckFiles() });
+  const store = await loadAsReviewCopy(files, "plain", { html });
   await rejects(() => store.addComment({ caller: OWNER, deck: "plain", slide: "1", text: "hi" }), /has no slide id/);
   const ok = await store.addComment({ caller: OWNER, deck: "plain", slide: "s2", text: "hi" });
   assert.equal(ok.slide_id, "s2");
@@ -176,17 +186,13 @@ test("a caller with no level is told there is no such deck, for every action", a
   await rejects(() => store.addComment({ caller: VIEWER, deck: "no-such-deck", slide: slideA, text: "x" }), gone);
 });
 
-test("publishing keeps every comment and flags those on a slide that was deleted or changed", async () => {
+test("a new version keeps every comment and flags those on a slide that was deleted or changed", async () => {
   const { store } = await publishedStore();
   const onDeleted = await store.addComment({ caller: VIEWER, deck: DECK, slide: slideA, text: "Cut this?" });
   const onChanged = await store.addComment({ caller: VIEWER, deck: DECK, slide: slideB, text: "Reword" });
   const onSame = await store.addComment({ caller: VIEWER, deck: DECK, slide: slideC, text: "Nice" });
 
-  await store.publish({
-    caller: OWNER,
-    id: DECK,
-    files: deckFiles(editedDeck({ drop: slideA, change: slideB })),
-  });
+  await newVersion(store, editedDeck({ drop: slideA, change: slideB }));
 
   const { comments, version } = await store.listComments(OWNER, { deck: DECK, status: "all" });
   assert.equal(version, 2);
@@ -215,17 +221,17 @@ test("a changed slide that is changed back is current again; a flag names where 
   const { store } = await publishedStore();
   const comment = await store.addComment({ caller: VIEWER, deck: DECK, slide: slideB, text: "Reword" });
   const edited = editedDeck({ drop: slideA, change: slideB });
-  await store.publish({ caller: OWNER, id: DECK, files: deckFiles(edited) });
-  await store.publish({ caller: OWNER, id: DECK, files: deckFiles(edited) });
+  await newVersion(store, edited);
+  await newVersion(store, edited);
   let [thread] = (await store.listComments(OWNER, { deck: DECK })).comments;
   assert.deepEqual(thread.anchor, { state: "changed", since_version: 2 });
-  await store.publish({ caller: OWNER, id: DECK, files: deckFiles(SAMPLE) });
+  await newVersion(store, SAMPLE);
   [thread] = (await store.listComments(OWNER, { deck: DECK })).comments;
   assert.equal(thread.comment_id, comment.comment_id);
   assert.deepEqual(thread.anchor, { state: "current" });
 });
 
-test("storage only appends: one new file per change, never rewritten, and a publish leaves them alone", async () => {
+test("storage only appends: one new file per change, never rewritten, and a new version leaves them alone", async () => {
   const { files, store } = await publishedStore();
   const writes = [];
   const writeIf = files.writeIf.bind(files);
@@ -240,7 +246,7 @@ test("storage only appends: one new file per change, never rewritten, and a publ
   await store.reply({ caller: OWNER, deck: DECK, comment_id: first.comment_id, text: "Two" });
   await store.resolveComment({ caller: EDITOR, deck: DECK, comment_id: first.comment_id, note: "Three" });
   await store.reopenComment({ caller: EDITOR, deck: DECK, comment_id: first.comment_id });
-  await store.publish({ caller: OWNER, id: DECK, files: deckFiles(editedDeck({ drop: slideA, change: slideB })) });
+  await newVersion(store, editedDeck({ drop: slideA, change: slideB }));
 
   assert.equal(eventFiles().length, 4, "comment, reply, resolve, reopen: four files");
   for (const [key, text] of before) assert.equal(files.files.get(key).toString(), text, `${key} was rewritten`);
@@ -323,7 +329,7 @@ test("comment counts name the open comments per slide", async () => {
     flagged: 0,
     by_slide: { [slideA]: 1, [slideB]: 1 },
   });
-  await store.publish({ caller: OWNER, id: DECK, files: deckFiles(editedDeck({ drop: slideA, change: slideB })) });
+  await newVersion(store, editedDeck({ drop: slideA, change: slideB }));
   assert.deepEqual(await store.commentCounts(VIEWER, DECK), {
     open: 2,
     claimed: 0,

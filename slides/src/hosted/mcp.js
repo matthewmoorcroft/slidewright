@@ -7,12 +7,13 @@
 import { COMMENT_LIMITS, COMMENT_STATUSES } from "./comments.js";
 import { applyOpsProducer, lintHostedDeck, parseItems, touchedBy, writeSlideProducer } from "./edits.js";
 import { levelFor, parseAccessChange } from "./permissions.js";
+import { heldFields } from "./deck-store.js";
 import { findPublishedSlide } from "./published-deck.js";
 
 export const MCP_PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
 const INSTRUCTIONS = [
-  "Review tools for slide decks hosted for review.",
+  "Tools for slide decks held in the app: read them, comment on them, and (with edit access) change them.",
   "You see only the decks you have been given access to; a deck you cannot see reads as missing.",
   "To review: call list_decks, then list_slides for a deck's slides, then read_slide for one slide's",
   "text and speaker notes (include_html only when you need the markup). Leave your feedback with",
@@ -25,7 +26,8 @@ const INSTRUCTIONS = [
   "Comments are never deleted while the deck exists. list_comments shows them with a status of open, claimed (an agent is working on it, signed in claim) or resolved; one marked",
   "flagged was made on a slide that has since been deleted or changed, so check it against the slide",
   "as it is now (anchor.state says which, and since_version when).",
-  "If you can edit the deck (CAN_EDIT or better) and the app holds its source (source hosted), the loop",
+  "A deck is either local (not in the app) or in the app; a deck in the app has source hosted. An older deck marked source review-copy (with a notice) can be read and commented on but not changed until its owner runs `deck hosted publish`.",
+  "If you can edit the deck (CAN_EDIT or better) and its source is hosted, the loop",
   "is: list_comments for the open comments; claim_comment the one you take up, so it shows as being",
   "worked on and signed as your agent; read_deck for the slides and their hashes; change them with",
   "apply_ops (move, delete, duplicate, skip, play, text edits, the motion switch) or write_slide (a",
@@ -378,7 +380,7 @@ function toolHandlers(store) {
           title: meta.title,
           access: levelFor(caller, meta),
           owner: meta.owner,
-          source: meta.source ?? "local",
+          ...heldFields(meta),
           version: meta.versions.at(-1).version,
           published_at: meta.versions.at(-1).published_at,
           slides: meta.versions.at(-1).slides.length,
@@ -393,6 +395,7 @@ function toolHandlers(store) {
       return {
         deck: deck.meta.id,
         title: deck.meta.title,
+        ...heldFields(deck.meta),
         version: deck.meta.versions.at(-1).version,
         slides: deck.slides.map((slide) => ({
           number: slide.number,
