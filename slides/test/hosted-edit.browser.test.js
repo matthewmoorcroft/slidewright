@@ -250,7 +250,9 @@ test(
       await until(async () => {
         const inner = viewer.frames().find((candidate) => candidate.url().includes("/artifact/"));
         return inner
-          ? (await inner.evaluate(() => document.querySelector("h1")?.textContent ?? "")) === "Cleaner air, faster"
+          ? // The frame reloads while this polls, and an evaluate that lands mid-navigation throws.
+            (await inner.evaluate(() => document.querySelector("h1")?.textContent ?? "").catch(() => "")) ===
+              "Cleaner air, faster"
           : false;
       }, 15_000),
       `the frame moved off ${before} to version 2`,
