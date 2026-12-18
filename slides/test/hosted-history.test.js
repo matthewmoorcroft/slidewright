@@ -13,6 +13,7 @@ import * as cheerio from "cheerio";
 
 import { createDeckStore, memoryFiles } from "../src/hosted/deck-store.js";
 import { writeSlideProducer } from "../src/hosted/edits.js";
+import { bandVersions } from "../src/hosted/history-bands.js";
 import { formatTime } from "../src/hosted/history-page.js";
 import { callerFromHeaders, createHostedServer } from "../src/hosted/server.js";
 
@@ -24,6 +25,9 @@ const VIEWER = { principal: "viewer@example.com" };
 const STRANGER = { principal: "stranger@example.com" };
 const DECK = "cleaner-air-1234abcd";
 const ORIGIN = "https://review.example.com";
+
+// The moment the fixture's server counts a version's age from: the day the first two versions were saved.
+const NOW = new Date(Date.UTC(2026, 11, 14, 12, 0, 0));
 
 let clock = 0;
 const tick = () => new Date(Date.UTC(2026, 11, 14, 9, 30, clock++));
@@ -62,6 +66,7 @@ async function fixture() {
     identify: (headers) => callerFromHeaders(headers, ["x-forwarded-email"]),
     allowedOrigins: [ORIGIN],
     serverInfo: { name: "test-review", version: "0" },
+    now: () => NOW,
   });
   return { store, handle, first };
 }
@@ -271,4 +276,117 @@ test("the History page carries the app's top bar with History current", async ()
   assert.equal($('[data-app-nav="history"]').attr("aria-current"), "page");
   assert.equal($('[data-app-nav="edit"]').attr("href"), `/deck/${DECK}/edit`);
   assert.equal($("script").length, 0);
+});
+
+// Intent: the captain's ruling that the History list collapses with age (the working day whole,
+// then less for the day before, the week, the month) while a fall-back version always remains.
+/** An adopted deck whose versions were saved at the given times, oldest first. */
+async function agedDeck(times) {
+  let next = 0;
+  const store = createDeckStore(memoryFiles(), { now: () => new Date(times[Math.min(next++, times.length - 1)]) });
+  await store.publish({
+    caller: OWNER,
+    id: DECK,
+    files: [{ path: "deck.html", bytes: Buffer.from(SAMPLE) }],
+    adopt: true,
+    note: "Start",
+  });
+  for (let n = 1; n < times.length; n++) {
+    const slide = store.workingCopy(OWNER, DECK).slides[0];
+    await store.change({
+      caller: OWNER,
+      deck: DECK,
+      action: "write_slide",
+      touches: [slide.slide_id],
+      base: { [slide.slide_id]: slide.hash },
+      note: `Edit ${n}`,
+      produce: writeSlideProducer({
+        slide: slide.slide_id,
+        html: slide.html.replace(/>([^<>]*[A-Za-z][^<>]*)</, `>Edit ${n}<`),
+      }),
+    });
+  }
+  const { handle } = createHostedServer({
+    store,
+    identify: (headers) => callerFromHeaders(headers, ["x-forwarded-email"]),
+    allowedOrigins: [ORIGIN],
+    serverInfo: { name: "test-review", version: "0" },
+    now: () => NOW,
+  });
+  return { store, handle };
+}
+
+// 14 Dec 2026 is a Monday, so 7 Dec starts the week before it. Counted from noon on the 14th:
+// the 14th is today, the 13th yesterday, the 12th to 7th the past week, the 6th to 14 Nov the
+// past month, anything before that older.
+const AGED = [
+  "2026-09-15T09:00:00Z", // 1  older, September
+  "2026-10-03T09:00:00Z", // 2  older, October
+  "2026-10-28T09:00:00Z", // 3  older, October
+  "2026-11-20T09:00:00Z", // 4  past month, week of 16 Nov
+  "2026-12-01T10:00:00Z", // 5  past month, week of 30 Nov
+  "2026-12-02T10:00:00Z", // 6  past month, week of 30 Nov
+  "2026-12-09T09:00:00Z", // 7  past week, 9 Dec
+  "2026-12-12T10:00:00Z", // 8  past week, 12 Dec
+  "2026-12-12T20:00:00Z", // 9  past week, 12 Dec
+  "2026-12-13T08:10:00Z", // 10 yesterday, hour 08
+  "2026-12-13T08:50:00Z", // 11 yesterday, hour 08
+  "2026-12-13T15:00:00Z", // 12 yesterday, hour 15
+  "2026-12-14T09:00:00Z", // 13 today
+  "2026-12-14T10:00:00Z", // 14 today
+  "2026-12-14T11:00:00Z", // 15 today
+];
+
+test("older versions collapse by age: all of today, then the newest of each hour, day, week and month", async () => {
+  const { store } = await agedDeck(AGED);
+  const versions = store.listVersions(OWNER, DECK, { all: true }).versions;
+  assert.equal(versions.length, 15);
+  const bands = bandVersions(versions, NOW).map((band) => [
+    band.id,
+    band.shown.map((v) => v.version),
+    band.folded.map((v) => v.version),
+  ]);
+  assert.deepEqual(bands, [
+    ["today", [15, 14, 13], []],
+    ["yesterday", [12, 11], [10]],
+    ["week", [9, 7], [8]],
+    ["month", [6, 4], [5]],
+    ["older", [3, 1], [2]],
+  ]);
+});
+
+test("the list page shows the thinned versions, folds the rest open, and keeps the current one", async () => {
+  const { handle } = await agedDeck(AGED);
+  const $ = cheerio.load(text(await get(handle, OWNER, `/deck/${DECK}/history`)));
+  const shown = (band) =>
+    $(`section[data-band="${band}"] > table a`)
+      .toArray()
+      .map((a) => $(a).text());
+  assert.deepEqual(shown("today"), ["Version 15", "Version 14", "Version 13"]);
+  assert.deepEqual(shown("yesterday"), ["Version 12", "Version 11"]);
+  assert.equal($('section[data-band="today"] details').length, 0);
+  const folded = $('section[data-band="week"] details');
+  assert.match(folded.find("summary").text(), /Show the 1 other version in this period/);
+  assert.deepEqual(
+    folded
+      .find("table a")
+      .toArray()
+      .map((a) => $(a).text()),
+    ["Version 8"],
+  );
+  assert.equal($("tr.current").length, 1);
+  assert.match($("tr.current").text(), /Version 15/);
+  assert.equal($("script").length, 0);
+});
+
+test("a version the list folds away can still be opened and restored", async () => {
+  const { handle, store } = await agedDeck(AGED);
+  const opened = await get(handle, OWNER, `/deck/${DECK}/history?version=2`);
+  assert.equal(opened.status, 200);
+  assert.match(text(opened), /Version 2/);
+  const restored = await restorePost(handle, OWNER, { version: "2", base: "15" }, { origin: ORIGIN });
+  assert.equal(restored.status, 303);
+  assert.equal(restored.headers.location, `/deck/${DECK}/history?restored=16`);
+  const newest = store.listVersions(OWNER, DECK, { limit: 1 }).versions[0];
+  assert.deepEqual([newest.version, newest.action, newest.restored_from], [16, "restore", 2]);
 });

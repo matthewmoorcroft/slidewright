@@ -52,9 +52,6 @@ export const MAX_BODY_BYTES = Math.ceil(PUBLISH_LIMITS.maxBytes * 1.4) + 64 * 10
 
 const MAX_GROUPS = 1000;
 
-// The newest versions the History page lists; the page says when a deck has more.
-const HISTORY_LIMIT = 100;
-
 // The Edit page sends a few notes, a reply or a resolve: JSON of a few thousand characters each.
 const MAX_NOTE_BODY_BYTES = COMMENT_LIMITS.maxTextChars * 8 * MAX_NOTES_PER_SEND + 4096;
 
@@ -227,9 +224,19 @@ function decodeFiles(files) {
  *   allowedOrigins?: string[],
  *   serverInfo: { name: string, version: string },
  *   assetsDir?: string,
- * }} options `assetsDir` is where a bundled app keeps chrome.css, chrome-client.js and library.css.
+ *   now?: () => Date,
+ * }} options `assetsDir` is where a bundled app keeps chrome.css, chrome-client.js and library.css;
+ *   `now` is the clock the History page counts a version's age from.
  */
-export function createHostedServer({ store, identify, groupsFor, allowedOrigins = [], serverInfo, assetsDir }) {
+export function createHostedServer({
+  store,
+  identify,
+  groupsFor,
+  allowedOrigins = [],
+  serverInfo,
+  assetsDir,
+  now = () => new Date(),
+}) {
   const mcp = createMcpHandler({ store, serverInfo });
   const origins = new Set(allowedOrigins.map((origin) => origin.replace(/\/$/, "").toLowerCase()));
   const isAllowedOrigin = (value) => origins.has(String(value).replace(/\/$/, "").toLowerCase());
@@ -467,7 +474,7 @@ export function createHostedServer({ store, identify, groupsFor, allowedOrigins 
   async function handleHistory({ method, id, rest, search, headers, caller, body }) {
     if (method === "GET" && rest === "") {
       const requested = search.get("version");
-      const listed = store.listVersions(caller, id, { limit: HISTORY_LIMIT });
+      const listed = store.listVersions(caller, id, { all: true });
       const base = { id, title: store.readable(caller, id).meta.title, current: listed.version };
       if (requested !== null) {
         const number = Number(requested);
@@ -497,7 +504,7 @@ export function createHostedServer({ store, identify, groupsFor, allowedOrigins 
         200,
         historyListPage({
           ...base,
-          total: listed.total,
+          now: now(),
           versions: listed.versions,
           slideRecords: store.versionSlideRecords(caller, id, numbers),
           notice,

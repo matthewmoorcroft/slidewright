@@ -6,6 +6,7 @@
 // under the slide document's own sandbox, so the page itself holds nothing a deck could reach.
 import { appBarStartHtml } from "../app-nav.js";
 import { APP_MARK_SVG, APP_NAME } from "../identity.js";
+import { bandVersions } from "./history-bands.js";
 import { deckUrl, esc } from "./pages.js";
 
 /** The page's policy: this app's styles, no script, frames and forms only to this app. */
@@ -45,6 +46,8 @@ body.hosted-history .bar { position: sticky; top: 0; z-index: 10; }
 .hh-main .shot figcaption { font-size: 13px; margin-bottom: 4px; }
 .hh-main .frame { position: relative; width: 480px; height: 270px; overflow: hidden; border: 1px solid rgba(127,127,127,.5); background: #fff; }
 .hh-main .frame iframe { position: absolute; top: 0; left: 0; width: 1280px; height: 720px; border: 0; transform-origin: 0 0; transform: scale(.375); }
+.hh-main details { margin: 8px 0 0; }
+.hh-main summary { cursor: pointer; padding: 6px 0; }
 .hh-main .frame.empty { display: flex; align-items: center; justify-content: center; background: transparent; font-size: 13px; opacity: .7; }
 `;
 
@@ -117,47 +120,59 @@ function touchedNames(after, before, touched) {
 }
 
 /**
- * The list of versions. `slideRecords` maps a version number to that version's slide records.
- * @param {{ id: string, title: string, current: number, total: number,
+ * The list of versions, thinned by age (see `bandVersions`). `slideRecords` maps a version number
+ * to that version's slide records.
+ * @param {{ id: string, title: string, current: number, now: Date,
  *   versions: ReturnType<typeof import("./versions.js").describeVersion>[],
  *   slideRecords: Map<number, { slide_id: string | null, title?: string }[]>,
  *   notice?: string }} view
  */
-export function historyListPage({ id, title, current, total, versions, slideRecords, notice }) {
-  const rows = versions
-    .map((version) => {
-      const after = slideRecords.get(version.version) ?? [];
-      const before = slideRecords.get(version.version - 1) ?? [];
-      const names = touchedNames(after, before, version.slides_touched);
-      const touched = names.length
-        ? `<ul style="margin:0;padding-left:18px">${names
-            .slice(0, 4)
-            .map((name) => `<li>${esc(name)}</li>`)
-            .join("")}${names.length > 4 ? `<li class="muted">and ${names.length - 4} more</li>` : ""}</ul>`
-        : `<span class="muted">None</span>`;
-      const isCurrent = version.version === current;
-      return `<tr${isCurrent ? ' class="current"' : ""}>
+export function historyListPage({ id, title, current, now, versions, slideRecords, notice }) {
+  const row = (version) => {
+    const after = slideRecords.get(version.version) ?? [];
+    const before = slideRecords.get(version.version - 1) ?? [];
+    const names = touchedNames(after, before, version.slides_touched);
+    const touched = names.length
+      ? `<ul style="margin:0;padding-left:18px">${names
+          .slice(0, 4)
+          .map((name) => `<li>${esc(name)}</li>`)
+          .join("")}${names.length > 4 ? `<li class="muted">and ${names.length - 4} more</li>` : ""}</ul>`
+      : `<span class="muted">None</span>`;
+    const isCurrent = version.version === current;
+    return `<tr${isCurrent ? ' class="current"' : ""}>
 <td><a href="${esc(historyUrl(id, `?version=${version.version}`))}">Version ${version.version}</a>${isCurrent ? ' <span class="pill">Current</span>' : ""}</td>
 <td>${esc(version.author)}</td>
 <td>${timeTag(version.at)}</td>
 <td>${esc(describeAction(version))}${version.note ? `<br><span class="muted">${esc(version.note)}</span>` : ""}</td>
 <td>${touched}</td>
 </tr>`;
-    })
+  };
+  const table = (rows, head) =>
+    `<table>${head ? "<thead><tr><th>Version</th><th>Author</th><th>When</th><th>What</th><th>Slides touched</th></tr></thead>" : ""}<tbody>
+${rows.map(row).join("\n")}
+</tbody></table>`;
+  const bands = bandVersions(versions, now)
+    .map(
+      (band) => `<section data-band="${band.id}">
+<h2>${esc(band.label)}</h2>
+${table(band.shown, true)}
+${
+  band.folded.length
+    ? `<details><summary>Show the ${band.folded.length} other ${band.folded.length === 1 ? "version" : "versions"} in this period</summary>
+${table(band.folded, false)}
+</details>`
+    : ""
+}
+</section>`,
+    )
     .join("\n");
-  const more =
-    total > versions.length ? `<p class="muted">Showing the newest ${versions.length} of ${total} versions.</p>` : "";
   return historyDocument({
     id,
     title,
     pageTitle: `History · ${title}`,
     body: `<div class="top"><h1>History</h1><span class="muted">${esc(title)}</span></div>
 ${notice ? `<p class="notice" role="status">${esc(notice)}</p>` : ""}
-<table><thead><tr><th>Version</th><th>Author</th><th>When</th><th>What</th><th>Slides touched</th></tr></thead>
-<tbody>
-${rows}
-</tbody></table>
-${more}`,
+${bands}`,
   });
 }
 

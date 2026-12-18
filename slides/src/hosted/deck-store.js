@@ -724,20 +724,21 @@ export function createDeckStore(files, { now = () => new Date(), maxEvents = COM
 
     /**
      * The versions of a deck, newest first: who made each, when, what it did and which slides it
-     * touched. Needs CAN_EDIT.
+     * touched. Needs CAN_EDIT. `limit` is at most 500 newest; `all` lists every version, for the
+     * History page, which thins the list itself.
      * @param {{ principal: string, groups?: string[] } | null} caller
      * @param {string} id
-     * @param {{ limit?: number }} [options]
+     * @param {{ limit?: number, all?: boolean }} [options]
      */
-    listVersions(caller, id, { limit = 50 } = {}) {
+    listVersions(caller, id, { limit = 50, all = false } = {}) {
       const entry = editable(caller, id);
-      const max = Number.isInteger(limit) && limit > 0 ? Math.min(limit, 500) : 50;
-      const all = entry.meta.versions;
+      const max = all ? Infinity : Number.isInteger(limit) && limit > 0 ? Math.min(limit, 500) : 50;
+      const stored = entry.meta.versions;
       return {
         deck: entry.meta.id,
-        version: all.at(-1).version,
-        total: all.length,
-        versions: all
+        version: stored.at(-1).version,
+        total: stored.length,
+        versions: stored
           .slice(-max)
           .reverse()
           .map((record) => describeVersion(record)),
