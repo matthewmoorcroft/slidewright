@@ -17,8 +17,11 @@ import http from "node:http";
 
 import { AxiError } from "axi-sdk-js";
 
+import { DERIVED_COPY_NOTE } from "../export.js";
+import { deckExportClient } from "../export-routes.js";
 import { isOpaqueOriginFontLoad } from "../font-cors.js";
 import { createSdkJs } from "../../../src/server.js";
+import { HOSTED_EXPORT_FORMATS } from "./export.js";
 import { createAssets } from "./assets.js";
 import { COMMENT_LIMITS } from "./comments.js";
 import { HISTORY_CONTENT_SECURITY_POLICY, historyListPage, historyVersionPage } from "./history-page.js";
@@ -92,6 +95,8 @@ const STATUS = {
   AUTH_ERROR: 401,
   TOO_LARGE: 413,
   CONFLICT: 409,
+  BUSY: 429,
+  TIMEOUT: 504,
 };
 
 // The longest a request may wait for a comment: a platform proxy answers a request that takes
@@ -225,8 +230,11 @@ function decodeFiles(files) {
  *   serverInfo: { name: string, version: string },
  *   assetsDir?: string,
  *   now?: () => Date,
+ *   exporter?: ReturnType<typeof import("./export.js").createHostedExporter>,
  * }} options `assetsDir` is where a bundled app keeps chrome.css, chrome-client.js and library.css;
- *   `now` is the clock the History page counts a version's age from.
+ *   `now` is the clock the History page counts a version's age from. `exporter` builds PDF,
+ *   PowerPoint and GIF files with a Chrome beside the app; without one the export routes answer
+ *   that export is not available here.
  */
 export function createHostedServer({
   store,
@@ -236,6 +244,7 @@ export function createHostedServer({
   serverInfo,
   assetsDir,
   now = () => new Date(),
+  exporter = null,
 }) {
   const mcp = createMcpHandler({ store, serverInfo });
   const origins = new Set(allowedOrigins.map((origin) => origin.replace(/\/$/, "").toLowerCase()));
@@ -406,6 +415,7 @@ export function createHostedServer({
           history: can(caller, view.meta, "publish") && view.meta.source === "hosted",
           chat: state,
           people: store.people(caller, id),
+          exports: Boolean(exporter),
         }),
         EDIT_PAGE_POLICY,
         { "x-frame-options": "DENY" },
@@ -612,6 +622,58 @@ export function createHostedServer({
     };
   }
 
+  // The export panel is the local one, told it is in the app: no Google Slides, jobs it asks for
+  // until they finish, and files that are kept for a few minutes.
+  const exportScript = exporter
+    ? `(${deckExportClient.toString()})(${JSON.stringify({ derivedCopy: DERIVED_COPY_NOTE, hosted: { keepMinutes: exporter.keepMinutes } }).replaceAll("<", "\\u003c")});\n`
+    : "";
+
+  /** The export routes: the panel's script, a deck's export state, starting a job, asking for it, and its file. */
+  async function handleExport({ method, pathname, search, headers, body, caller }) {
+    if (!exporter) throw new AxiError("Export is not available in this app", "NOT_FOUND");
+    if (pathname === "/deck-export.js" && method === "GET") {
+      return {
+        status: 200,
+        headers: {
+          "content-type": "text/javascript; charset=utf-8",
+          "cache-control": "no-cache",
+          "x-content-type-options": "nosniff",
+        },
+        body: Buffer.from(exportScript),
+      };
+    }
+    const route = /^\/api\/deck-export\/([^/]+)(?:\/(jobs|download)\/([^/]+))?$/.exec(pathname);
+    if (!route) throw new AxiError("Not found", "NOT_FOUND");
+    const id = decodeURIComponent(route[1]);
+    if (!route[2] && method === "GET") return json(200, await exporter.state(caller, id));
+    if (!route[2] && method === "POST") return json(202, await exporter.start(caller, id, parseJson(body)));
+    if (route[2] === "jobs" && method === "GET")
+      return json(200, exporter.job(caller, id, decodeURIComponent(route[3])));
+    if (route[2] === "download" && method === "GET") {
+      // Another site may not start a download of the caller's file, as for the local app.
+      const site = headers["sec-fetch-site"];
+      if (site === "cross-site" || site === "same-site") throw new AxiError("Cross-site request refused", "FORBIDDEN");
+      const format = decodeURIComponent(route[3]);
+      const slide = Number(search.get("slide"));
+      if (!HOSTED_EXPORT_FORMATS.includes(format) || (format === "gif" && !Number.isInteger(slide))) {
+        throw new AxiError("No such export", "NOT_FOUND");
+      }
+      const file = exporter.download(caller, id, format, slide);
+      return {
+        status: 200,
+        headers: {
+          "content-type": file.mime,
+          "content-disposition": `attachment; filename="${file.name.replace(/[^\w .-]/g, "_")}"; filename*=UTF-8''${encodeURIComponent(file.name)}`,
+          "content-security-policy": SLIDE_CONTENT_SECURITY_POLICY,
+          "cache-control": "no-store",
+          "x-content-type-options": "nosniff",
+        },
+        body: file.bytes,
+      };
+    }
+    throw new AxiError("Not found", "NOT_FOUND");
+  }
+
   /**
    * Answer one request. Pure apart from the store, so tests call it without opening a port.
    * @param {{ method: string, url: string, headers: Record<string, any>, body?: Buffer }} request
@@ -640,6 +702,10 @@ export function createHostedServer({
         return answer === null
           ? { status: 202, headers: { "cache-control": "no-store" }, body: Buffer.alloc(0) }
           : json(200, answer);
+      }
+
+      if (pathname === "/deck-export.js" || pathname.startsWith("/api/deck-export/")) {
+        return await handleExport({ method, pathname, search, headers, body, caller });
       }
 
       if (pageRequest) {

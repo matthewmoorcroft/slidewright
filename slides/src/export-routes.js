@@ -24,6 +24,7 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 
+import { AxiError } from "axi-sdk-js";
 import * as cheerio from "cheerio";
 
 import { deckPageUrl } from "./app-nav.js";
@@ -84,13 +85,18 @@ export const EXPORT_PANEL_SCRIPT = '<script src="/deck-export.js" defer></script
  * The Export menu for a deck's top bar: a disclosure listing each format. Each item opens the
  * export panel over the page and starts that format; "All export options" only opens it. Without
  * the panel's script the items are links to the deck's Edit page with the panel open.
+ * `hosted` is the hosting app's menu, which has no Google Slides item: that upload uses the
+ * person's own Google sign-in, which only their computer holds.
  * @param {{ id: string, title?: string }} deck
+ * @param {{ hosted?: boolean }} [options]
  */
-export function exportMenuHtml(deck) {
-  const items = EXPORT_MENU.map(
-    ({ format, label, hint }) =>
-      `<a href="${escapeHtml(exportPanelUrl(deck.id, format))}" data-export-format="${format}">${escapeHtml(label)}<small>${escapeHtml(hint)}</small></a>`,
-  ).join("");
+export function exportMenuHtml(deck, { hosted = false } = {}) {
+  const items = EXPORT_MENU.filter(({ format }) => !(hosted && format === "gslides"))
+    .map(
+      ({ format, label, hint }) =>
+        `<a href="${escapeHtml(exportPanelUrl(deck.id, format))}" data-export-format="${format}">${escapeHtml(label)}<small>${escapeHtml(hint)}</small></a>`,
+    )
+    .join("");
   return `${EXPORT_MENU_STYLE}<details class="export-menu" data-export-menu data-deck-id="${escapeHtml(deck.id)}" data-deck-title="${escapeHtml(deck.title ?? "")}"><summary title="Export this deck">${EXPORT_ICON}<span>Export</span></summary><div class="export-menu-list" role="menu">${items}<a href="${escapeHtml(exportPanelUrl(deck.id))}" data-export-open>All export options<small>Animations, a GIF of one slide, last exports</small></a></div></details>${EXPORT_PANEL_SCRIPT}`;
 }
 
@@ -100,7 +106,9 @@ export function exportMenuHtml(deck) {
  * `data-export-format` starts that format at once, since the click is the user's own in this app.
  * A page opened with `?export=<format>` (an old Export page link) opens the panel and starts
  * nothing, so a link from anywhere never uploads to Google.
- * @param {{ derivedCopy: string }} config
+ * @param {{ derivedCopy: string, hosted?: { keepMinutes: number } }} config `hosted` is the hosting
+ *   app's panel: no Google Slides, each export is a job that is asked for until it is done, and
+ *   a file is kept for `keepMinutes` instead of being saved in the deck's folder.
  */
 export function deckExportClient(config) {
   const win = /** @type {any} */ (window);
@@ -200,7 +208,13 @@ export function deckExportClient(config) {
       '<svg width="14" height="14" viewBox="0 0 10 10" fill="none" aria-hidden="true" focusable="false"><path d="M1 1L9 9M9 1L1 9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
     closeButton.addEventListener("click", close);
     head.append(titles, closeButton);
-    const lede = el("p", "dx-lede", "Exports are written to the deck's exports/ folder and noted in its History.");
+    const lede = el(
+      "p",
+      "dx-lede",
+      config.hosted
+        ? `The app builds each export from the deck's current version and keeps the file for ${config.hosted.keepMinutes} minutes. Nothing is saved in the deck.`
+        : "Exports are written to the deck's exports/ folder and noted in its History.",
+    );
 
     // Only for a deck whose slides move: how those slides export in PowerPoint and Google Slides.
     const options = el("fieldset", "dx-options");
@@ -258,7 +272,9 @@ export function deckExportClient(config) {
     ];
     const buttons = new Map();
     const lastLines = new Map();
-    for (const entry of CARDS) {
+    // A Google Slides copy uploads with the person's own Google sign-in, which only their computer holds.
+    const shown = config.hosted ? CARDS.filter((entry) => entry.format !== "gslides") : CARDS;
+    for (const entry of shown) {
       const box = el("article", "dx-card");
       box.dataset.format = entry.format;
       box.append(el("h3", "", entry.title), el("p", "", entry.text));
@@ -345,7 +361,7 @@ export function deckExportClient(config) {
         link.download = "";
         gifLast.append(link);
       }
-      for (const entry of CARDS) {
+      for (const entry of shown) {
         const line = lastLines.get(entry.format);
         const file = state.files?.[entry.format];
         line.replaceChildren();
@@ -361,6 +377,11 @@ export function deckExportClient(config) {
         link.href = file.download;
         link.download = "";
         line.append(link);
+      }
+      // The app keeps no history of exports: each card above lists the person's own file still held.
+      if (config.hosted) {
+        recent.replaceChildren();
+        return;
       }
       recent.replaceChildren(el("h3", "", "Recent exports"));
       if (!state.recent?.length) {
@@ -412,8 +433,8 @@ export function deckExportClient(config) {
       }
       const where = el("p");
       where.append(
-        "Saved to ",
-        el("code", "", data.file),
+        config.hosted ? "Built " : "Saved to ",
+        el("code", "", config.hosted ? data.name : data.file),
         `. ${Math.round(data.bytes / 1024)} KB, ${(data.took_ms / 1000).toFixed(1)} s.`,
       );
       result.append(where);
@@ -524,7 +545,7 @@ export function deckExportClient(config) {
       );
       try {
         if (format === "gif") await ready;
-        const response = await fetch(api, {
+        let response = await fetch(api, {
           method: "POST",
           headers: { "content-type": "application/json", accept: "application/json" },
           body: JSON.stringify(
@@ -533,7 +554,22 @@ export function deckExportClient(config) {
               : { format, steps: mode() === "steps", still: format !== "pdf" && mode() === "still" },
           ),
         });
-        const data = await response.json().catch(() => ({}));
+        let data = await response.json().catch(() => ({}));
+        // The hosting app answers with a job to ask for until it is done: its proxy would end a
+        // request that waits for a long export.
+        while (response.ok && data.job) {
+          await new Promise((resolve) => setTimeout(resolve, 1500));
+          response = await fetch(`${api}/jobs/${encodeURIComponent(data.job)}`, {
+            headers: { accept: "application/json" },
+          });
+          const next = await response.json().catch(() => ({}));
+          if (response.ok && next.state === "failed") {
+            failed(format, next.error || "Export failed", next);
+            return;
+          }
+          // A poll the app refuses (the job is gone after a restart) ends the wait with the app's words.
+          data = !response.ok || next.state === "done" ? next : { job: data.job };
+        }
         if (!response.ok) {
           failed(format, data.error || `Export failed (${response.status})`, data);
           return;
@@ -654,6 +690,39 @@ function googleUrl(note) {
 }
 
 /**
+ * What an export request asks for, checked: the exporter's options, and a GIF's slide. Local and
+ * hosted exports take the same body, so both answer a bad one in the same words.
+ * @param {any} body
+ * @returns {{ format: string, slide?: number, options: Parameters<typeof exportDeck>[1] }}
+ */
+export function parseExportRequest(body) {
+  const bad = (message) => new AxiError(message, "VALIDATION_ERROR");
+  const format = String(body?.format ?? "");
+  if (!Object.hasOwn(EXPORT_FORMATS, format)) {
+    throw bad(`Unknown export format "${format}"; use pdf, pptx, gslides or gif`);
+  }
+  const steps = body?.steps ?? false;
+  const animated = body?.animated ?? false;
+  const still = body?.still ?? false;
+  if (typeof steps !== "boolean" || typeof animated !== "boolean" || typeof still !== "boolean") {
+    throw bad("steps, animated and still must be true or false");
+  }
+  const slide = body?.slide;
+  if (format === "gif") {
+    if (!Number.isInteger(slide) || slide < 1)
+      throw bad("A GIF records one slide: slide must be a whole number from 1");
+    return { format, slide, options: { format, slide } };
+  }
+  if (animated && format === "pdf") throw bad("A PDF cannot move: animated applies to PowerPoint and Google Slides");
+  if (still && format === "pdf") throw bad("A PDF never moves: still applies to PowerPoint and Google Slides");
+  if ([steps, animated, still].filter(Boolean).length > 1) throw bad("Export one of steps, animated or still");
+  return {
+    format,
+    options: { format: /** @type {"pdf" | "pptx" | "gslides"} */ (format), steps, animated, still },
+  };
+}
+
+/**
  * @param {import("express").Express} app
  * @param {{
  *   resolveDeck: (id: string) => string | null,
@@ -701,42 +770,14 @@ export function mountDeckExport(app, { resolveDeck, isSameOrigin, exportImpl = e
     }
     const deckDir = deckFor(req, res);
     if (!deckDir) return;
-    const format = String(req.body?.format ?? "");
-    if (!Object.hasOwn(EXPORT_FORMATS, format)) {
-      res.status(400).json({ error: `Unknown export format "${format}"; use pdf, pptx, gslides or gif` });
+    let parsed;
+    try {
+      parsed = parseExportRequest(req.body);
+    } catch (error) {
+      res.status(400).json({ error: error instanceof Error ? error.message : String(error) });
       return;
     }
-    const steps = req.body?.steps ?? false;
-    const animated = req.body?.animated ?? false;
-    const still = req.body?.still ?? false;
-    if (typeof steps !== "boolean" || typeof animated !== "boolean" || typeof still !== "boolean") {
-      res.status(400).json({ error: "steps, animated and still must be true or false" });
-      return;
-    }
-    const slide = req.body?.slide;
-    /** @type {Parameters<typeof exportDeck>[1]} */
-    let options;
-    if (format === "gif") {
-      if (!Number.isInteger(slide) || slide < 1) {
-        res.status(400).json({ error: "A GIF records one slide: slide must be a whole number from 1" });
-        return;
-      }
-      options = { format, slide };
-    } else {
-      if (animated && format === "pdf") {
-        res.status(400).json({ error: "A PDF cannot move: animated applies to PowerPoint and Google Slides" });
-        return;
-      }
-      if (still && format === "pdf") {
-        res.status(400).json({ error: "A PDF never moves: still applies to PowerPoint and Google Slides" });
-        return;
-      }
-      if ([steps, animated, still].filter(Boolean).length > 1) {
-        res.status(400).json({ error: "Export one of steps, animated or still" });
-        return;
-      }
-      options = { format: /** @type {"pdf" | "pptx" | "gslides"} */ (format), steps, animated, still };
-    }
+    const { format, options, slide } = parsed;
     const previous = running.get(deckDir) ?? Promise.resolve();
     const job = previous.catch(() => {}).then(() => exportImpl(deckDir, options));
     running.set(deckDir, job);

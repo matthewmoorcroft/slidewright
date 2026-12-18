@@ -28,13 +28,16 @@ export async function loadPuppeteer() {
 
 /**
  * Launch a headless Chrome. Throws a `DEPENDENCY_ERROR` with an install hint when there is none.
- * @param {{ puppeteer?: any, env?: NodeJS.ProcessEnv }} [options]
+ * A hosting platform that ships its own Chrome (a container with none installed) names it with
+ * `executablePath`, and adds the flags that Chrome needs there with `args`; the deck flags stay.
+ * @param {{ puppeteer?: any, env?: NodeJS.ProcessEnv, executablePath?: string, args?: string[] }} [options]
  */
-export async function launchBrowser({ puppeteer, env = process.env } = {}) {
+export async function launchBrowser({ puppeteer, env = process.env, executablePath, args = [] } = {}) {
   const module = puppeteer ?? (await loadPuppeteer());
   if (!module) throw new AxiError("Puppeteer is not installed", "DEPENDENCY_ERROR", ["Run `pnpm install`"]);
   const attempts = [];
-  if (env.PUPPETEER_EXECUTABLE_PATH) attempts.push({ executablePath: env.PUPPETEER_EXECUTABLE_PATH });
+  if (executablePath) attempts.push({ executablePath });
+  else if (env.PUPPETEER_EXECUTABLE_PATH) attempts.push({ executablePath: env.PUPPETEER_EXECUTABLE_PATH });
   else {
     let pinned = "";
     try {
@@ -48,7 +51,7 @@ export async function launchBrowser({ puppeteer, env = process.env } = {}) {
   let lastError;
   for (const attempt of attempts) {
     try {
-      return await module.launch({ headless: true, args: ARGS, ...attempt });
+      return await module.launch({ headless: true, args: [...ARGS, ...args], ...attempt });
     } catch (error) {
       lastError = error;
     }
