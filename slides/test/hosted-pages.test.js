@@ -168,6 +168,8 @@ test("the Edit page is the local chrome, with the deck's comments drawn and no w
       canResolve: true,
       people: [OWNER.principal, EDITOR.principal, VIEWER.principal],
       stateUrl: `/api/${DECK}/state`,
+      // A deck published for review only, its source kept by its owner: nothing here to edit.
+      toolbarUrl: "",
     },
   );
   assert.equal(session.hosted.you, EDITOR.principal);

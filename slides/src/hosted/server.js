@@ -283,6 +283,9 @@ export function createHostedServer({
 
   const assets = createAssets({ assetsDir });
 
+  /** Whether the Edit page shows this person the slide toolbar: they can edit a deck the app holds. */
+  const canEditToolbar = (caller, meta) => meta.source === "hosted" && can(caller, meta, "publish");
+
   /** The deck as the Edit page needs it: the store's readable view, the threads and the page's state. */
   function reviewState(caller, id) {
     const view = store.readable(caller, id);
@@ -425,6 +428,7 @@ export function createHostedServer({
           access,
           canResolve,
           history: can(caller, view.meta, "publish") && view.meta.source === "hosted",
+          canEdit: canEditToolbar(caller, view.meta),
           chat: state,
           people: store.people(caller, id),
           exports: Boolean(exporter),
@@ -444,7 +448,9 @@ export function createHostedServer({
         : artifactTokenFor(version);
       const asked = search.has("artifact_revision") ? Number(search.get("artifact_revision")) : Number.NaN;
       const revision = Number.isSafeInteger(asked) && asked >= 0 ? asked : version;
-      return page(200, reviewDocument(view.html, id, revision, token), REVIEW_FRAME_POLICY);
+      const editable = canEditToolbar(caller, view.meta);
+      const deckConfig = editable ? await store.readFile(caller, id, "deck.json").catch(() => null) : null;
+      return page(200, reviewDocument(view.html, id, revision, token, { editable, deckConfig }), REVIEW_FRAME_POLICY);
     }
 
     const slide = /^slides\/(\d{1,5})$/.exec(rest);

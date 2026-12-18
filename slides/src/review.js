@@ -78,12 +78,15 @@ export function speakerNotesFor($, slideEl) {
  * notes maps back to its slide.
  * Slides with a `data-slide-id` also get the slide toolbar and text-edit stamps (review-tools.js).
  * `deckDir` is the deck folder, whose deck.json motion setting the toolbar's motion controls read.
- * `viewOnly` builds the page the hosting app shows: the same frame and notes panels, but no slide
- * toolbars, text-edit stamps or add bars, because a hosted deck changes only through its MCP tools.
+ * `viewOnly` builds the page the hosting app shows to someone who cannot edit: the same frame and
+ * notes panels, but no slide toolbars, text-edit stamps or add bars. A hosted deck has no folder,
+ * so an editor's build takes the deck's motion setting as `motion` and each slide's hash in
+ * `slideHashes` (slide id to hash): the toolbar sends the hash of a slide as the page showed it
+ * with the change, so a slide that changed since is refused.
  * @param {string} html
- * @param {{ deckDir?: string, viewOnly?: boolean }} [options]
+ * @param {{ deckDir?: string, viewOnly?: boolean, motion?: ReturnType<typeof normalizeMotion>, slideHashes?: Map<string, string> }} [options]
  */
-export function buildReviewHtml(html, { deckDir, viewOnly = false } = {}) {
+export function buildReviewHtml(html, { deckDir, viewOnly = false, motion, slideHashes } = {}) {
   const $ = cheerio.load(html);
 
   // Inject the style block once, before the first .slide (or into <head> if present).
@@ -105,6 +108,8 @@ export function buildReviewHtml(html, { deckDir, viewOnly = false } = {}) {
     // A comment on the notes or the add bar names the slide by id too (the SDK's slideTargetOf), so
     // it stays with the slide when the Edit page moves it before the round is sent.
     const slideId = slideElement.attribs["data-slide-id"];
+    const hash = slideId ? slideHashes?.get(slideId) : undefined;
+    if (hash) slideEl.attr("data-ls-hash", hash);
     const owner = (part) => (slideId ? ` data-ls-slide="${slideId}" data-ls-part="${part}"` : "");
     const addZone = viewOnly
       ? ""
@@ -117,7 +122,7 @@ export function buildReviewHtml(html, { deckDir, viewOnly = false } = {}) {
     const anchor = notes && slideEl.find(".speaker-notes").length === 0 ? notes : slideEl;
     anchor.after(notesPanel + addZone);
   });
-  if (!viewOnly) addReviewTools($, { motion: deckMotion(deckDir) });
+  if (!viewOnly) addReviewTools($, { motion: motion ?? deckMotion(deckDir) });
 
   return $.html();
 }

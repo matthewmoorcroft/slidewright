@@ -3044,6 +3044,7 @@ export function createChromeHtml(
           canResolve: hosted.canResolve,
           people: Array.isArray(hosted.people) ? hosted.people.map(String) : [],
           stateUrl: hosted.stateUrl,
+          toolbarUrl: hosted.toolbarUrl ?? "",
         }
       : null,
     file: session.file,

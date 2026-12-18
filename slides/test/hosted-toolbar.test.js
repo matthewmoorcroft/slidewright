@@ -56,7 +56,16 @@ async function app() {
     });
     return { status: answer.status, body: JSON.parse(answer.body.toString("utf8")) };
   }
-  return { store, call };
+  /** A page of the app as a person asks for it: the Edit page, or the deck's review document. */
+  async function page(who, route) {
+    const answer = await server.handle({
+      method: "GET",
+      url: `/deck/${ID}/${route}`,
+      headers: { "x-user": who, accept: "text/html" },
+    });
+    return { status: answer.status, html: answer.body.toString("utf8") };
+  }
+  return { store, call, page };
 }
 
 const move = (slide_id, direction) => ({ type: "slide-op", op: "move", slide_id, direction });
@@ -274,4 +283,43 @@ test("only the app's own page can post a change: no origin, another site's origi
     assert.equal((await call(ANNA, "POST", "/undo", { version: 1 }, headers)).status, 403);
   }
   assert.equal(versionsOf(store).length, 1);
+});
+
+test("an editor's page is built with the toolbar and each slide's hash, a viewer's without, and a deck the app does not hold gets none", async () => {
+  const { page } = await app();
+  const sessionOf = (html) => JSON.parse(cheerio.load(html)("script[type='application/json']").first().text());
+
+  const editorPage = await page(ANNA, "edit");
+  assert.equal(sessionOf(editorPage.html).hosted.toolbarUrl, `/api/decks/${ID}/toolbar`);
+  const editorDoc = cheerio.load((await page(ANNA, "artifact/index.html")).html);
+  const slides = editorDoc(".slide[data-slide-id]");
+  assert.ok(slides.length > 1);
+  assert.equal(editorDoc(".ls-slide-tools").length, slides.length, "a toolbar over every slide");
+  slides.each((_, slide) => assert.match(slide.attribs["data-ls-hash"], /^[0-9a-f]{8,}$/));
+
+  assert.equal(sessionOf((await page(VIEWER, "edit")).html).hosted.toolbarUrl, "");
+  const viewerDoc = cheerio.load((await page(VIEWER, "artifact/index.html")).html);
+  assert.equal(viewerDoc(".ls-slide-tools, [data-ls-hash], .ls-add-slide").length, 0, "a viewer's build has no tools");
+});
+
+test("a deck whose source stays on its owner's computer gets no toolbar, whoever opens it", async () => {
+  const store = createDeckStore(memoryFiles(), {});
+  await store.publish({
+    caller: { principal: OWNER },
+    id: ID,
+    files: [{ path: "deck.html", bytes: Buffer.from(SAMPLE) }],
+    grants: [{ principal: ANNA, level: "CAN_EDIT" }],
+  });
+  const server = createHostedServer({
+    store,
+    identify: (headers) => ({ principal: headers["x-user"] }),
+    allowedOrigins: [APP],
+    serverInfo: { name: "toolbar-test", version: "0" },
+  });
+  const answer = await server.handle({
+    method: "GET",
+    url: `/deck/${ID}/artifact/index.html`,
+    headers: { "x-user": ANNA, accept: "text/html" },
+  });
+  assert.equal(cheerio.load(answer.body.toString("utf8"))(".ls-slide-tools").length, 0);
 });

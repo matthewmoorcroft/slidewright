@@ -4179,6 +4179,7 @@ window.addEventListener("message", (event) => {
 async function relayDeckEdit(msg) {
   const request = msg.request && typeof msg.request === "object" ? msg.request : {};
   const op = String(request.op || "");
+  if (HOSTED) return relayHostedDeckEdit(msg, request, op);
   const base = `/api/deck-edit/${encodeURIComponent(key)}`;
   let result;
   try {
@@ -4211,6 +4212,46 @@ async function relayDeckEdit(msg) {
   // the answer arrives; it covers both writes a change makes (deck.html, then the review build).
   if (op === "apply" || op === "undo") quietDeckEditReloads(!result.error);
   postToFrame({ type: "slidewright:deckEditResult", request_id: String(msg.request_id || ""), result });
+}
+
+// slidewright: the same relay on a hosted deck. A change is one version for everyone, sent with the
+// hash of every slide it touches as this page showed it, and Undo names the version it takes back.
+// The page follows the deck at once afterwards, instead of waiting for its next poll.
+async function relayHostedDeckEdit(msg, request, op) {
+  const toolbar = String(HOSTED.toolbarUrl || "");
+  let result;
+  try {
+    if (!toolbar) {
+      result = { error: "You can look at this deck but not change it: ask its owner for edit access" };
+    } else if (op === "last") {
+      const response = await fetch(toolbar, { cache: "no-store", credentials: "same-origin" });
+      const data = await response.json().catch(() => ({}));
+      result = response.ok
+        ? { last: data.undo ? { snapshot: data.undo.version, summary: data.undo.summary, undoable: true } : null }
+        : { error: data.error || `The app answered ${response.status}` };
+    } else if (op === "apply" || op === "undo") {
+      if (!(navigator.userActivation ? navigator.userActivation.isActive : false)) {
+        result = { error: "Changes apply only from a click on the page" };
+      } else {
+        const response = await fetch(`${toolbar}/${op === "undo" ? "undo" : "edits"}`, {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(
+            op === "undo" ? { version: request.snapshot } : { items: request.items, base: request.base },
+          ),
+        });
+        result = await response.json().catch(() => ({}));
+        if (!response.ok) result = { error: result.error || `The app answered ${response.status}` };
+      }
+    } else {
+      result = { error: "Unknown Edit-page request" };
+    }
+  } catch {
+    result = { error: `${APP_NAME} is not answering. Check that it is running, then try again.` };
+  }
+  postToFrame({ type: "slidewright:deckEditResult", request_id: String(msg.request_id || ""), result });
+  if ((op === "apply" || op === "undo") && !result.error) followHostedNow();
 }
 
 const DECK_EDIT_QUIET_MS = 5000;
@@ -4568,6 +4609,17 @@ let eventReconnectDelayMs = 500;
 // local one.
 const HOSTED_POLL_MS = 4000;
 async function pollHosted() {
+  const again = await followHosted();
+  if (again) setTimeout(pollHosted, document.hidden ? HOSTED_POLL_MS * 4 : HOSTED_POLL_MS);
+}
+
+// One look at the deck's state, outside the timer, for the moment this person's own change landed.
+function followHostedNow() {
+  followHosted().catch(() => {});
+}
+
+/** One request for the deck's state; false when the deck is gone and polling should stop. */
+async function followHosted() {
   let again = true;
   try {
     const response = await fetch(String(HOSTED.stateUrl), { cache: "no-store", credentials: "same-origin" });
@@ -4597,7 +4649,7 @@ async function pollHosted() {
     liveEventFailures += 1;
     noteLiveEventsUnreachable();
   }
-  if (again) setTimeout(pollHosted, document.hidden ? HOSTED_POLL_MS * 4 : HOSTED_POLL_MS);
+  return again;
 }
 
 // A redraw replaces every reply box, so an open one keeps its words, and the one being typed in

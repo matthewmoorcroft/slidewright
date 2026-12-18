@@ -86,7 +86,19 @@ export function reviewRuntime(config, motion) {
     if (all.length === 0) return false;
     saving = true;
     say("Saving…", 30000);
-    const result = await deckEdit({ op: "apply", items: all });
+    // On a hosted deck each slide carries the hash it had when this page was built, which the app
+    // checks before it changes the slide: a slide someone changed since is refused, not overwritten.
+    const base = {};
+    for (const item of all) {
+      const id = String(item.slide_id || "");
+      const hash = id
+        ? slides()
+            .find((slide) => slide.getAttribute("data-slide-id") === id)
+            ?.getAttribute("data-ls-hash")
+        : "";
+      if (hash) base[id] = hash;
+    }
+    const result = await deckEdit({ op: "apply", items: all, base });
     saving = false;
     if (!result || result.error) {
       say("Not changed: " + ((result && result.error) || "no answer from the app"), 9000);

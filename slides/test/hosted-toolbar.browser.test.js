@@ -1,0 +1,153 @@
+// The slide toolbar on the hosting app's Edit page, in a real headless Chrome against the real
+// hosting server (callers named by the proxy header the browser is told to send). Opt-in:
+//   LAVISH_AXI_BROWSER_E2E=1 node --test slides/test/hosted-toolbar.browser.test.js
+// Intent: the task's words: a person with CAN_EDIT gets the local toolbar on the hosted Edit page,
+// each change is a version for everyone at once, a slide that changed since the page showed it is
+// refused, Undo restores as a new version, and viewers stay view-only.
+import assert from "node:assert/strict";
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+import { launchBrowser } from "../src/browser.js";
+import { materializeTheme } from "../src/deck-config.js";
+import { createDeckStore, memoryFiles } from "../src/hosted/deck-store.js";
+import { collectDeckFiles } from "../src/hosted/publish.js";
+import { callerFromHeaders, createHostedServer } from "../src/hosted/server.js";
+
+const runBrowserE2e = process.env.LAVISH_AXI_BROWSER_E2E === "1";
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+const EXAMPLE = path.join(root, "examples/cleaner-air");
+const DECK = "cleaner-air-1234abcd";
+const OWNER = { principal: "owner@example.com" };
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+async function until(check, timeoutMs = 15_000) {
+  const end = Date.now() + timeoutMs;
+  while (Date.now() < end) {
+    const value = await check();
+    if (value) return value;
+    await wait(100);
+  }
+  return await check();
+}
+
+test(
+  "an editor changes slides from the hosted toolbar as versions, a stale slide is refused, Undo restores, a viewer has no toolbar",
+  { skip: !runBrowserE2e, timeout: 180_000 },
+  async (t) => {
+    const store = createDeckStore(memoryFiles(), {});
+    const folder = mkdtempSync(path.join(os.tmpdir(), "hosted-toolbar-"));
+    t.after(() => rmSync(folder, { recursive: true, force: true }));
+    cpSync(EXAMPLE, folder, { recursive: true });
+    materializeTheme(folder);
+    writeFileSync(path.join(folder, "deck.html"), readFileSync(path.join(EXAMPLE, "deck.html"), "utf8"));
+    await store.publish({
+      caller: OWNER,
+      id: DECK,
+      files: collectDeckFiles(folder).files,
+      grants: [
+        { principal: "anna@example.com", level: "CAN_EDIT" },
+        { principal: "ben@example.com", level: "CAN_EDIT" },
+        { principal: "viewer@example.com", level: "CAN_VIEW" },
+      ],
+      adopt: true,
+    });
+    const port = 21_000 + (process.pid % 20_000);
+    const app = createHostedServer({
+      store,
+      identify: (headers) => callerFromHeaders(headers, ["x-forwarded-email"]),
+      allowedOrigins: [`http://127.0.0.1:${port}`],
+      serverInfo: { name: "test-toolbar", version: "0" },
+    });
+    const server = await app.listen({ port });
+    const browser = await launchBrowser();
+    t.after(async () => {
+      await browser.close();
+      server.close();
+    });
+    // A page replaces its artifact frame when the deck changes, so a frame is looked up when used.
+    const frameOf = (page) => page.frames().find((candidate) => candidate.url().includes("/artifact/"));
+    const firstSlideOf = (page) =>
+      frameOf(page)
+        ?.$eval(".slide", (slide) => slide.getAttribute("data-slide-id"))
+        .catch(() => null);
+    // The page's own click handler needs a click, which a script's click inside the page evaluates as.
+    const press = (page, selector) => frameOf(page).$eval(selector, (button) => button.click());
+    const order = () => store.workingCopy(OWNER, DECK).slides.map((slide) => slide.slide_id);
+    const versions = () => store.listVersions(OWNER, DECK).versions;
+    const open = async (who, { holdPolling = false } = {}) => {
+      const page = await browser.newPage();
+      await page.setViewport({ width: 1440, height: 900 });
+      await page.setExtraHTTPHeaders({ "x-forwarded-email": who });
+      if (holdPolling) {
+        // The page keeps showing the version it loaded, as a tab does between two polls.
+        await page.setRequestInterception(true);
+        page.on("request", (request) => (request.url().endsWith("/state") ? request.abort() : request.continue()));
+      }
+      await page.goto(`http://127.0.0.1:${port}/deck/${DECK}/edit`, { waitUntil: "networkidle2" });
+      const frame = await until(() => page.frames().find((candidate) => candidate.url().includes("/artifact/")));
+      await frame.waitForSelector("h1");
+      return { page, frame };
+    };
+    const [first, second] = order();
+
+    const viewer = await open("viewer@example.com");
+    assert.equal(await viewer.frame.$(".ls-slide-tools"), null, "a viewer is offered no slide toolbar");
+
+    const anna = await open("anna@example.com");
+    const ben = await open("ben@example.com", { holdPolling: true });
+    await anna.frame.waitForSelector(`.ls-slide-tools[data-for="${second}"]`);
+
+    // Anna moves slide 2 up with the toolbar: one version, signed with her, live for the others.
+    await press(anna.page, `.ls-slide-tools[data-for="${second}"] [data-ls-op="move-up"]`);
+    await until(() => versions().length === 2);
+    const [moved] = versions();
+    assert.deepEqual([moved.author, moved.action, moved.note], ["anna@example.com", "toolbar", "slide 1: move up"]);
+    assert.deepEqual(order().slice(0, 2), [second, first]);
+    const viewerSeesIt = await until(async () => {
+      const id = await firstSlideOf(viewer.page);
+      return id === second ? id : null;
+    }, 40_000); // a tab in the background polls a quarter as often: 16 seconds
+    assert.equal(viewerSeesIt, second, "the viewer's page follows the change without a draft or a publish");
+
+    // Anna's Undo is a restore: the version before her change comes back as a new version.
+    const undoButton = "#ls-last-edit:not([hidden]) [data-ls-op='undo']";
+    assert.ok(
+      await until(() =>
+        frameOf(anna.page)
+          ?.$(undoButton)
+          .catch(() => null),
+      ),
+      "Undo is offered for her latest change",
+    );
+    await press(anna.page, undoButton);
+    await until(() => versions().length === 3);
+    assert.deepEqual(order().slice(0, 2), [first, second]);
+    assert.deepEqual(
+      [versions()[0].action, versions()[0].author, versions()[0].restored_from],
+      ["restore", "anna@example.com", 1],
+    );
+
+    // Ben's page still shows the deck as of version 1. His change to slide 2 is a different slide
+    // from the one Anna moved and restored, whose content never changed, so it saves; a second
+    // change to the same slide from the same stale page is refused, not applied over his own.
+    const skipSecond = `.ls-slide-tools[data-for="${second}"] [data-ls-op="skip"]`;
+    const statusOf = async (page, settled) =>
+      until(async () => {
+        const text = await frameOf(page)
+          .$eval("#ls-review-status", (status) => (status.hidden ? "" : status.textContent))
+          .catch(() => "");
+        return text.startsWith(settled) ? text : "";
+      });
+    await press(ben.page, skipSecond);
+    assert.match(await statusOf(ben.page, "Saved"), /^Saved: slide \d: skip when presenting/);
+    assert.equal(versions().length, 4);
+    assert.deepEqual([versions()[0].author, versions()[0].action], ["ben@example.com", "toolbar"]);
+    await press(ben.page, skipSecond);
+    assert.match(await statusOf(ben.page, "Not changed"), /^Not changed: /);
+    assert.equal(versions().length, 4, "a slide changed since the page showed it is refused");
+  },
+);

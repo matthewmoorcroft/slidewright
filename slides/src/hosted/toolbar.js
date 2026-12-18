@@ -105,6 +105,7 @@ export async function undoToolbarEdit(store, caller, deck, request) {
   return {
     deck: state.deck,
     version: state.version,
+    summary: last.summary,
     restored_from: restored.restored_from,
     slides_touched: restored.touched,
     slides: state.slides,
