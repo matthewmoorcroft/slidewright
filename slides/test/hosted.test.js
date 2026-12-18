@@ -156,7 +156,9 @@ test("the store: publish creates, versions, survives a reload, and hides decks f
   assert.equal(second.created, false);
   assert.equal(second.meta.owner, "owner@example.com");
   assert.equal(second.meta.versions[1].published_by, "editor@example.com");
-  assert.ok(files.files.has("decks/cleaner-air-1234abcd/v2/theme/theme.css"));
+  // The second version shares the unchanged theme file with the first: it holds one copy.
+  assert.equal([...files.files.keys()].filter((key) => key.endsWith("/theme/theme.css")).length, 1);
+  assert.equal((await store.readFile(VIEWER, "cleaner-air-1234abcd", "theme/theme.css")).toString(), "body.deck{}");
 
   const reloaded = createDeckStore(files);
   assert.equal(await reloaded.load(), 1);
@@ -450,6 +452,20 @@ test("the token command's output is read as JSON or raw text, and failures say s
   assert.throws(() => tokenFromCommand("", {}), /No token command/);
 });
 
+test("the token command goes to the platform's shell whole, so a quoted Windows path survives", () => {
+  /** @type {any[]} */
+  const calls = [];
+  const run = /** @type {any} */ (
+    (/** @type {string} */ program, /** @type {string[]} */ args, /** @type {any} */ options) => {
+      calls.push({ program, args, shell: options.shell });
+      return { status: 0, stdout: "tok", stderr: "" };
+    }
+  );
+  const command = '"C:\\Program Files\\tool\\tool.exe" auth token';
+  tokenFromCommand(command, { run });
+  assert.deepEqual(calls, [{ program: command, args: [], shell: true }]);
+});
+
 test("deck hosted publish posts the deck with the token, and decks lists", async (t) => {
   const dir = mkdtempSync(path.join(os.tmpdir(), "hosted-run-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -515,8 +531,8 @@ test("deck hosted publish posts the deck with the token, and decks lists", async
 test("deck hosted token --header prints one Authorization JSON object and asks the token command every time", async () => {
   const tokens = ['{"access_token":"first"}', "second"];
   const asked = [];
-  const run = (_shell, argv) => {
-    asked.push(argv[1]);
+  const run = (command) => {
+    asked.push(command);
     return { status: 0, stdout: tokens[asked.length - 1], stderr: "" };
   };
   const options = { run: /** @type {any} */ (run) };

@@ -1,18 +1,41 @@
-// `deck hosted`: publish a deck to a hosting app for review, list the decks there, and share,
-// unshare, show who has access to, or remove one. The deck's source stays here; a publish uploads a
-// copy of the built deck (deck.html, deck.json, theme/ and the files its slides use) as a new
-// version, over HTTPS, with the publisher's own bearer token.
+// `deck hosted`: a deck's source is either its own folder (deck.json has no `hosted` field) or a
+// hosting app (`hosted: { url, id }`), whose newest version is the deck.
+//
+//   publish   upload a copy of a local deck for review (deck.html, deck.json, theme/ and the files
+//             its slides use) as a new version; the folder stays the source
+//   adopt     publish a local deck and make the app its source: its newest version is the deck,
+//             and it changes only through the app's MCP tools
+//   pull      bring this folder to the newest hosted version. The folder is a working copy: for
+//             checks and exports, and for reading slides while an agent edits through MCP
+//   poll      (`deck poll` on an adopted deck) wait for comments nobody has taken up
+//   decks, who, share, unshare, remove   find a deck and manage who has access
+//
+// Everything goes over HTTPS with the person's own bearer token.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
 
 import { AxiError } from "axi-sdk-js";
 
 import { parseArgs } from "../args.js";
-import { DECK_HTML, EXPORTS_DIR, ROUNDS_DIR, SNAPSHOTS_DIR } from "../deck-config.js";
+import { DECK_FILE, DECK_HTML, EXPORTS_DIR, ROUNDS_DIR, SNAPSHOTS_DIR, readDeckConfig } from "../deck-config.js";
 import { DECK_COMMAND, HOSTED_TOKEN_COMMAND_ENV, HOSTED_URL_ENV } from "../identity.js";
-import { buildSplitDeck, isSplitDeck } from "../slide-files.js";
+import { buildSplitDeck, isSplitDeck, readDeckSource, slidesDirFor } from "../slide-files.js";
+import { runSplit } from "../split-commands.js";
+import { stampSlideIds } from "../slide-ids.js";
+import { takeSnapshot } from "../snapshots.js";
+import { editDeckJson } from "../rules-commands.js";
 import { DECK_ID_PATTERN, PUBLISH_LIMITS } from "./deck-store.js";
 import { authorizationHeaderJson, mcpSetupText } from "./mcp-setup.js";
 import { parseGrant, parseOpenLevel, parsePrincipal } from "./permissions.js";
@@ -84,7 +107,8 @@ export function tokenFromCommand(command, { run = spawnSync } = {}) {
       `Set ${HOSTED_TOKEN_COMMAND_ENV} to a command that prints your bearer token`,
     ]);
   }
-  const result = run("/bin/sh", ["-c", command], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  // shell: true lets Node pick /bin/sh or cmd.exe and pass cmd.exe the command verbatim, so a quoted path survives on Windows.
+  const result = run(command, [], { shell: true, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   if (result.status !== 0) {
     throw new AxiError(`The token command failed (exit ${result.status})`, "AUTH_ERROR", [
       String(result.stderr ?? "")
@@ -103,8 +127,8 @@ export function tokenFromCommand(command, { run = spawnSync } = {}) {
   return output;
 }
 
-function hostedUrl(flag) {
-  const url = flag ?? process.env[HOSTED_URL_ENV];
+function hostedUrl(flag, deckUrl) {
+  const url = flag ?? deckUrl ?? process.env[HOSTED_URL_ENV];
   if (!url) {
     throw new AxiError("No hosting app URL", "VALIDATION_ERROR", [`Pass --url <app url> or set ${HOSTED_URL_ENV}`]);
   }
@@ -156,6 +180,8 @@ async function call(url, pathname, token, { method = "GET", body, fetchImpl = fe
 function hostedIdFor(positional, flags) {
   if (flags.id) return flags.id;
   const target = positional[0];
+  const named = target && existsSync(path.resolve(target)) ? hostedOf(deckDirFor(target)) : null;
+  if (named) return named.id;
   // A path that is not there is never read as "the deck in its folder": removing or sharing the
   // wrong deck on a typo is worse than an error.
   if (target && existsSync(path.resolve(target))) return hostedDeckId(deckDirFor(target));
@@ -163,6 +189,346 @@ function hostedIdFor(positional, flags) {
   throw new AxiError(`No deck folder or hosted deck id "${target ?? ""}"`, "NOT_FOUND", [
     `Name the deck folder, or its hosted id from \`${DECK_COMMAND} hosted decks\``,
   ]);
+}
+
+/** The hosting app and deck id deck.json names, or null for a deck whose source is its folder. */
+function hostedOf(deckDir) {
+  return existsSync(path.join(deckDir, DECK_FILE)) ? (readDeckConfig(deckDir).config.hosted ?? null) : null;
+}
+
+// What this folder last held from the app: its version, each file's hash, and the hash of the
+// deck document then. `pull` compares the folder against it to tell work that is only here.
+const SYNC_FILE = ".hosted.json";
+const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
+
+function readSync(deckDir) {
+  try {
+    return JSON.parse(readFileSync(path.join(deckDir, SYNC_FILE), "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+/** The deck as this folder has it now (a split deck's slide files assembled), or null when there is none. */
+function localDeckSha(deckDir) {
+  try {
+    return sha256(Buffer.from(readDeckSource(deckDir)));
+  } catch {
+    return null;
+  }
+}
+
+/** deck.json without the two fields that differ between a folder and the app's copy. */
+function deckJsonSha(bytes) {
+  const raw = JSON.parse(bytes.toString("utf8"));
+  delete raw.slides;
+  delete raw.hosted;
+  return sha256(Buffer.from(JSON.stringify(raw)));
+}
+
+/** Record what this folder now holds from the app, for the next pull's check for local changes. */
+function writeSync(deckDir, { url, id, version, files }) {
+  const state = {
+    url,
+    id,
+    version,
+    files,
+    deck_sha: localDeckSha(deckDir),
+    deck_json_sha: deckJsonSha(readFileSync(path.join(deckDir, DECK_FILE))),
+  };
+  writeFileSync(path.join(deckDir, SYNC_FILE), `${JSON.stringify(state, null, 2)}\n`);
+}
+
+/**
+ * The published files this folder holds differently from what it last got from the app, and the
+ * app does not hold either: work a pull would replace. deck.html and deck.json are compared as
+ * documents, because a folder legitimately differs from the app's copy there (a split deck's
+ * build, the `hosted` field, the slide-file order).
+ */
+function localChanges(deckDir, state, manifest) {
+  const hostedSha = new Map(manifest.files.map((file) => [file.path, file.sha256]));
+  const changed = [];
+  for (const [file, recorded] of Object.entries(state.files ?? {})) {
+    const local = path.join(deckDir, ...file.split("/"));
+    const bytes = existsSync(local) && lstatSync(local).isFile() ? readFileSync(local) : null;
+    if (file === DECK_HTML) {
+      const now = localDeckSha(deckDir);
+      if (now !== state.deck_sha && now !== hostedSha.get(file)) changed.push(file);
+    } else if (file === DECK_FILE) {
+      if (!bytes || (deckJsonSha(bytes) !== state.deck_json_sha && sha256(bytes) !== hostedSha.get(file))) {
+        changed.push(file);
+      }
+    } else if (!bytes || (sha256(bytes) !== recorded && sha256(bytes) !== hostedSha.get(file))) {
+      changed.push(file);
+    }
+  }
+  return changed;
+}
+
+/** deck.json as the app holds it: no slide-file order, because the app's copy is one deck.html. */
+function hostedDeckJson(bytes) {
+  const raw = JSON.parse(bytes.toString("utf8"));
+  delete raw.slides;
+  return Buffer.from(`${JSON.stringify(raw, null, 2)}\n`);
+}
+
+/**
+ * `deck hosted adopt <deck>`: publish this deck and make the app hold its newest version. The
+ * folder's deck.json gains `hosted: { url, id }`; the app then changes the deck only through its
+ * MCP tools, and this folder is a working copy that `pull` brings up to date.
+ */
+async function adopt(positional, flags, { fetchImpl, token }) {
+  const deckDir = deckDirFor(positional[0]);
+  if (hostedOf(deckDir)) {
+    throw new AxiError("This deck is already hosted: the app holds its source", "VALIDATION_ERROR", [
+      `Run \`${DECK_COMMAND} hosted pull ${positional[0] ?? "."}\` to bring this folder to the newest version`,
+    ]);
+  }
+  const url = hostedUrl(flags.url);
+  const id = flags.id ?? hostedDeckId(deckDir);
+  if (!DECK_ID_PATTERN.test(id)) throw new AxiError(`"${id}" is not a hosted deck id`, "VALIDATION_ERROR");
+  const grants = grantList(flags.grant).map(parseGrant);
+  if (isSplitDeck(deckDir)) buildSplitDeck(deckDir);
+  // Slides are named by id in every edit and comment; a single-file deck gets any missing ids now.
+  const html = readFileSync(path.join(deckDir, DECK_HTML), "utf8");
+  const stamped = stampSlideIds(html);
+  if (stamped.stamped) writeFileSync(path.join(deckDir, DECK_HTML), stamped.html);
+  editDeckJson(deckDir, (raw) => {
+    raw.hosted = { url, id };
+    return { write: true };
+  });
+  let result;
+  let collected;
+  try {
+    collected = collectDeckFiles(deckDir);
+    const upload = collected.files.map((file) =>
+      file.path === DECK_FILE ? { ...file, bytes: hostedDeckJson(file.bytes) } : file,
+    );
+    result = await call(url, `/api/decks/${encodeURIComponent(id)}/versions`, token(), {
+      method: "POST",
+      fetchImpl,
+      body: {
+        title: flags.title,
+        grants,
+        adopt: true,
+        note: flags.note,
+        files: upload.map((file) => ({ path: file.path, base64: file.bytes.toString("base64") })),
+      },
+    });
+    collected = { ...collected, files: upload };
+  } catch (error) {
+    // Not adopted: the folder goes back to being the source.
+    editDeckJson(deckDir, (raw) => {
+      delete raw.hosted;
+      return { write: true };
+    });
+    throw error;
+  }
+  const published = collected.files;
+  writeSync(deckDir, {
+    url,
+    id,
+    version: result.version,
+    files: Object.fromEntries(published.map((file) => [file.path, sha256(file.bytes)])),
+  });
+  return {
+    adopted: result,
+    hosted: { url, id },
+    files: published.length,
+    ...(stamped.stamped ? { slide_ids_added: stamped.stamped } : {}),
+    ...(collected.skipped.length ? { kept_local: collected.skipped } : {}),
+    mcp: `${url}/mcp`,
+    next_step: `The app now holds the deck. Change it with the app's MCP tools (read_deck, apply_ops, write_slide); this folder is a working copy: \`${DECK_COMMAND} hosted pull\` brings it to the newest version`,
+  };
+}
+
+/**
+ * `deck hosted pull [<folder>] [--id <id>] [--url <app>] [--force]`: bring a folder to the newest
+ * hosted version. A folder with work the app does not have (changed since it last matched) is
+ * refused without --force, and a snapshot is taken before any file is replaced. A folder split
+ * into one file per slide becomes a single-file deck, because the app's copy is one deck.html.
+ */
+async function pull(positional, flags, switches, { fetchImpl, token }) {
+  const deckDir = path.resolve(positional[0] ?? ".");
+  const known = existsSync(path.join(deckDir, DECK_FILE)) ? hostedOf(deckDir) : null;
+  const id = flags.id ?? known?.id;
+  if (!id) {
+    throw new AxiError("No hosted deck named", "VALIDATION_ERROR", [
+      `Run it in a deck folder that was adopted, or pass --id <id> (and --url <app>); \`${DECK_COMMAND} hosted decks\` lists them`,
+    ]);
+  }
+  const url = hostedUrl(flags.url, known?.url);
+  const bearer = token();
+  const manifest = await call(url, `/api/decks/${encodeURIComponent(id)}/manifest`, bearer, { fetchImpl });
+  if (manifest.source !== "hosted") {
+    throw new AxiError(
+      `${id} is a review copy: its source is its owner's folder, so there is nothing to pull`,
+      "VALIDATION_ERROR",
+    );
+  }
+  const state = readSync(deckDir);
+  const hasDeck = existsSync(path.join(deckDir, DECK_HTML));
+  const nowSha = hasDeck ? localDeckSha(deckDir) : null;
+  const behind = !state || state.version !== manifest.version || nowSha !== state.deck_sha;
+  if (!behind) return { deck: deckDir, hosted: { url, id }, version: manifest.version, status: "up to date" };
+  if (hasDeck && !switches.force) {
+    const hostedDeck = manifest.files.find((file) => file.path === DECK_HTML);
+    const changed = state ? localChanges(deckDir, state, manifest) : nowSha === hostedDeck?.sha256 ? [] : [DECK_HTML];
+    if (changed.length) {
+      throw new AxiError(
+        `This folder has changes the app does not have (${changed.join(", ")}), and pulling would replace them`,
+        "VALIDATION_ERROR",
+        changed.every((file) => file === DECK_HTML)
+          ? [
+              "Send them to the app first with the apply_ops or write_slide tools, or pull with --force (a snapshot is taken first)",
+            ]
+          : [
+              "The app's tools carry slide changes only, so it cannot take deck.json, theme or asset changes; pull with --force to replace them (a snapshot is taken first)",
+            ],
+      );
+    }
+  }
+  mkdirSync(deckDir, { recursive: true });
+  const downloads = [];
+  for (const file of manifest.files) {
+    assertSafeRelative(file.path);
+    const local = path.join(deckDir, ...file.path.split("/"));
+    if (existsSync(local) && lstatSync(local).isFile() && sha256(readFileSync(local)) === file.sha256) continue;
+    const got = await call(
+      url,
+      `/api/decks/${encodeURIComponent(id)}/files/${file.path.split("/").map(encodeURIComponent).join("/")}`,
+      bearer,
+      { fetchImpl },
+    );
+    const bytes = Buffer.from(got.base64, "base64");
+    if (sha256(bytes) !== file.sha256) {
+      throw new AxiError(`${file.path} did not arrive intact; nothing was changed`, "SERVER_ERROR");
+    }
+    downloads.push({ path: file.path, local, bytes });
+  }
+  let snapshot = null;
+  if (hasDeck && downloads.length) {
+    const taken = takeSnapshot(deckDir, {
+      trigger: "pull",
+      summary: `Before pulling version ${manifest.version} from the app`,
+      skipIfUnchanged: true,
+    });
+    snapshot = taken.skipped ? taken.unchanged_since : taken.id;
+  }
+  const wasSplit = isSplitDeck(deckDir);
+  // The app's deck.json has no slide-file order; a split folder keeps its own when deck.html is not replaced.
+  const ownSlides = wasSplit ? JSON.parse(readFileSync(path.join(deckDir, DECK_FILE), "utf8")).slides : null;
+  const redeck = downloads.some((file) => file.path === DECK_HTML);
+  for (const file of downloads) {
+    mkdirSync(path.dirname(file.local), { recursive: true });
+    const temp = `${file.local}.pull-${process.pid}`;
+    writeFileSync(temp, file.bytes);
+    renameSync(temp, file.local);
+  }
+  // Only files this folder got from the app and the app has since dropped: a file added here
+  // since is the author's own and stays.
+  const wanted = new Set(manifest.files.map((file) => file.path));
+  const removed = [];
+  for (const file of Object.keys(state?.files ?? {})) {
+    if (wanted.has(file)) continue;
+    rmSync(path.join(deckDir, ...file.split("/")), { force: true });
+    removed.push(file);
+  }
+  const resplit = wasSplit && redeck;
+  editDeckJson(deckDir, (raw) => {
+    raw.hosted = { url, id };
+    if (resplit) delete raw.slides;
+    else if (ownSlides) raw.slides = ownSlides;
+    return { write: true };
+  });
+  // A split deck keeps its slide files as the source: they are made again from the pulled deck.
+  if (resplit) {
+    rmSync(slidesDirFor(deckDir), { recursive: true, force: true });
+    runSplit([deckDir]);
+  }
+  writeSync(deckDir, {
+    url,
+    id,
+    version: manifest.version,
+    files: Object.fromEntries(manifest.files.map((file) => [file.path, file.sha256])),
+  });
+  return {
+    deck: deckDir,
+    hosted: { url, id },
+    version: manifest.version,
+    status: "pulled",
+    written: downloads.map((file) => file.path),
+    removed,
+    ...(snapshot ? { snapshot } : {}),
+    ...(resplit ? { slides_rebuilt: "slides/ was made again from the app's deck.html" } : {}),
+  };
+}
+
+function assertSafeRelative(file) {
+  const parts = String(file).split("/");
+  if (
+    !file ||
+    path.isAbsolute(file) ||
+    file.includes("\\") ||
+    parts.some((part) => !part || part === "." || part === "..")
+  ) {
+    throw new AxiError(`The app named a file outside the deck folder: ${file}`, "SERVER_ERROR");
+  }
+}
+
+const POLL_DEFAULT_MS = 30 * 60 * 1000;
+const POLL_WAIT_SECONDS = 20;
+
+/**
+ * `deck poll` on an adopted deck: wait until a comment nobody has taken up arrives, and return
+ * it. A comment an agent has claimed does not wake it again; `--timeout-ms` ends the wait.
+ * @param {string} deckDir
+ * @param {{ "timeout-ms"?: string }} flags
+ */
+export async function runHostedPoll(
+  deckDir,
+  flags,
+  { fetchImpl = fetch, run = spawnSync, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {},
+) {
+  const hosted = hostedOf(deckDir);
+  if (!hosted) throw new AxiError("This deck is not hosted", "VALIDATION_ERROR");
+  const bearer = tokenFromCommand(process.env[HOSTED_TOKEN_COMMAND_ENV], { run });
+  const limit = flags["timeout-ms"] === undefined ? POLL_DEFAULT_MS : Number(flags["timeout-ms"]);
+  if (!Number.isFinite(limit) || limit < 0)
+    throw new AxiError("--timeout-ms is a number of milliseconds", "VALIDATION_ERROR");
+  const deadline = Date.now() + limit;
+  const base = `/api/decks/${encodeURIComponent(hosted.id)}/comments?status=open`;
+  for (;;) {
+    const remaining = Math.max(0, deadline - Date.now());
+    const seconds = Math.min(POLL_WAIT_SECONDS, Math.floor(remaining / 1000));
+    const answer = await call(hosted.url, `${base}&wait=${seconds}`, bearer, { fetchImpl });
+    const comments = answer.comments ?? [];
+    if (comments.length || remaining === 0) {
+      const state = readSync(deckDir);
+      return {
+        deck: deckDir,
+        hosted,
+        version: answer.version,
+        status: comments.length ? "comments" : "timeout",
+        comments: comments.map((comment) => ({
+          comment_id: comment.comment_id,
+          slide_id: comment.slide_id,
+          slide_number: comment.slide_number,
+          author: comment.author,
+          created_at: comment.created_at,
+          text: comment.text,
+          ...(comment.element ? { element: comment.element } : {}),
+          flagged: comment.flagged,
+        })),
+        ...(comments.length
+          ? {
+              next_step: `Take each one up with the app's claim_comment tool${state && state.version !== answer.version ? `; this folder is at version ${state.version} and the app is at ${answer.version}, so run \`${DECK_COMMAND} hosted pull\`` : ""}; change slides with apply_ops or write_slide; then resolve_comment with a note`,
+            }
+          : {}),
+      };
+    }
+    if (seconds === 0) await sleep(Math.min(remaining, 1000));
+  }
 }
 
 const grantList = (text) =>
@@ -175,8 +541,8 @@ const grantList = (text) =>
 export async function runHosted(args, { fetchImpl = fetch, run = spawnSync } = {}) {
   const [action, ...rest] = args;
   const { positional, flags, switches } = parseArgs(rest, {
-    values: ["url", "id", "grant", "title", "token-command", "open-to-app", "name"],
-    booleans: ["yes", "header"],
+    values: ["url", "id", "grant", "title", "token-command", "open-to-app", "name", "note"],
+    booleans: ["yes", "header", "force"],
   });
   const token = () => tokenFromCommand(flags["token-command"] ?? process.env[HOSTED_TOKEN_COMMAND_ENV], { run });
   // The helper's stdout is read by an agent client as one JSON object, so it takes no URL and
@@ -189,7 +555,10 @@ export async function runHosted(args, { fetchImpl = fetch, run = spawnSync } = {
     }
     return authorizationHeaderJson(token());
   }
-  const url = hostedUrl(flags.url);
+  if (action === "adopt") return adopt(positional, flags, { fetchImpl, token });
+  if (action === "pull") return pull(positional, flags, switches, { fetchImpl, token });
+  const named = positional[0] && existsSync(path.resolve(positional[0])) ? hostedOf(deckDirFor(positional[0])) : null;
+  const url = hostedUrl(flags.url, named?.url);
   if (action === "mcp") {
     return mcpSetupText({ endpoint: `${url}/mcp`, name: flags.name, tokenCommand: flags["token-command"] });
   }
@@ -198,6 +567,15 @@ export async function runHosted(args, { fetchImpl = fetch, run = spawnSync } = {
   }
   if (action === "publish") {
     const deckDir = deckDirFor(positional[0]);
+    if (hostedOf(deckDir)) {
+      throw new AxiError(
+        "This deck's source is the app, so a whole-deck publish would overwrite other people's slide edits",
+        "VALIDATION_ERROR",
+        [
+          `Change it with the app's apply_ops and write_slide tools; \`${DECK_COMMAND} hosted pull\` brings this folder up to date`,
+        ],
+      );
+    }
     const grants = grantList(flags.grant).map(parseGrant);
     // The browser and the hosting app read deck.html, which a split deck builds first.
     if (isSplitDeck(deckDir)) buildSplitDeck(deckDir);
@@ -269,6 +647,6 @@ export async function runHosted(args, { fetchImpl = fetch, run = spawnSync } = {
     };
   }
   throw new AxiError(`Unknown hosted action: ${action ?? "(none)"}`, "VALIDATION_ERROR", [
-    `Run \`${DECK_COMMAND} hosted publish|decks|who|share|unshare|remove|mcp|token\`; see \`${DECK_COMMAND} --help\``,
+    `Run \`${DECK_COMMAND} hosted adopt|pull|publish|decks|who|share|unshare|remove|mcp|token\`; see \`${DECK_COMMAND} --help\``,
   ]);
 }

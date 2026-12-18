@@ -511,17 +511,17 @@ function duplicateSlide($, slide, copyId, { ownedStyles, blockEnd }) {
 }
 
 /**
- * The deck-level direct edits: today only `motion`, deck.json's motion.enabled, the same switch
- * as Present's M. Written under the deck lock through editDeckJson, keeping every other field.
- * @param {string} deckDir
+ * What deck-level direct edit items ask for: today only `motion`, deck.json's motion.enabled, the
+ * same switch as Present's M. Pure: the local command and the hosting app both apply the result.
  * @param {Array<{ n: number, target: any }>} items
- * @param {{ dryRun?: boolean }} options
+ * @returns {{ applied: Array<Record<string, any>>, skipped: Array<Record<string, any>>, enabled: boolean | null }}
  */
-function applyDeckOps(deckDir, items, { dryRun }) {
+export function planDeckOps(items) {
   /** @type {Array<Record<string, any>>} */
   const applied = [];
   /** @type {Array<Record<string, any>>} */
   const skipped = [];
+  /** @type {boolean | null} */
   let enabled = null;
   for (const item of items) {
     const target = item.target ?? {};
@@ -534,12 +534,35 @@ function applyDeckOps(deckDir, items, { dryRun }) {
       applied.push(summary);
     }
   }
+  return { applied, skipped, enabled };
+}
+
+/**
+ * deck.json's motion field with `enabled` set, keeping its other keys, or null when it already
+ * has that value.
+ * @param {Record<string, any>} config
+ * @param {boolean} enabled
+ */
+export function motionWith(config, enabled) {
+  const motion = config.motion && typeof config.motion === "object" ? config.motion : {};
+  return (motion.enabled !== false) === enabled ? null : { ...motion, enabled };
+}
+
+/**
+ * The deck-level direct edits, written under the deck lock through editDeckJson, keeping every
+ * other field.
+ * @param {string} deckDir
+ * @param {Array<{ n: number, target: any }>} items
+ * @param {{ dryRun?: boolean }} options
+ */
+function applyDeckOps(deckDir, items, { dryRun }) {
+  const { applied, skipped, enabled } = planDeckOps(items);
   let changed = false;
   if (enabled !== null && !dryRun) {
     ({ changed } = editDeckJson(deckDir, (raw) => {
-      const motion = raw.motion && typeof raw.motion === "object" ? raw.motion : {};
-      if ((motion.enabled !== false) === enabled) return { write: false, changed: false };
-      raw.motion = { ...motion, enabled };
+      const motion = motionWith(raw, enabled);
+      if (!motion) return { write: false, changed: false };
+      raw.motion = motion;
       return { write: true, changed: true };
     }));
   }

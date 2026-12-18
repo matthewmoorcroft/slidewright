@@ -1,21 +1,33 @@
-// The hosting app's decks: published copies and who may see them, kept in a file store the app
-// alone writes. The deck's source stays with its owner; each publish adds a numbered version.
+// The hosting app's decks: the versions of each deck, who may see and edit them, and their
+// comments, kept in a file store the app alone writes. A deck's source is either its owner's local
+// folder (the deck was published as a review copy) or the app itself (`source: "hosted"`, after
+// `deck hosted adopt`), where agents change it only through `change` and `restoreVersion`.
 //
-//   decks/<id>/meta.json          title, owner, grants, open_to_app, versions (written last, so a
-//                                 publish that fails part way leaves the previous version current).
-//                                 A removed deck's record gains removed_at before anything else is
-//                                 deleted, so a removal that fails part way still hides the deck and
-//                                 finishes the next time the app loads or the id is published again
-//   decks/<id>/v<n>/<path>        the files of version n (deck.html, deck.json, theme/, assets)
+//   decks/<id>/meta.json          title, owner, grants, open_to_app, source, versions. It is the
+//                                 commit point: a version counts once the record naming it is
+//                                 written, with a conditional write against the tag it was read
+//                                 at: where the storage can compare and set, a second instance
+//                                 running this code is refused, never overwritten; a volume cannot,
+//                                 so there the app runs as one instance, and a second copy or an
+//                                 older build (which writes the record unconditionally) must stop
+//                                 first (see files.js). A write that
+//                                 fails part way leaves the previous version current. A removed
+//                                 deck's record gains removed_at before anything else is deleted,
+//                                 so a removal that fails part way still hides the deck and finishes
+//                                 the next time the app loads or the id is published again
+//   decks/<id>/<dir>/...          one version's folder: deck.html, files.json and the files that
+//                                 version changed (see versions.js)
 //   decks/<id>/comments/e<n>.json one file per comment event (see comments.js), never rewritten
 //
-// The app runs as one instance and is the only writer, so one in-process queue serialises every
-// change, and reads come from memory after `load()`.
+// One in-process queue serialises every change, in the order requests arrive, and reads come from
+// memory after `load()`. On storage with a real conditional write, the conditional commit also keeps a second instance from overwriting.
 import { AxiError } from "axi-sdk-js";
 
 import {
+  CLAIM_STALE_MS,
   COMMENT_LIMITS,
   COMMENT_STATUSES,
+  cleanAgentLabel,
   cleanText,
   describeThread,
   eventPath,
@@ -26,45 +38,29 @@ import {
   writtenBy,
 } from "./comments.js";
 import { can, describeAccess, mergeGrants, principalKey, withoutGrants } from "./permissions.js";
+import { PreconditionFailed, assertHostedFiles, memoryFiles } from "./files.js";
 import { publishedDeckTitle, readPublishedSlides } from "./published-deck.js";
+import {
+  DECK_HTML_FILE,
+  FILE_LIST,
+  cleanNote,
+  decodeFileList,
+  describeVersion,
+  diffFiles,
+  encodeFileList,
+  newVersionDir,
+  sha256Of,
+  slideRecords,
+  slidesTouched,
+  versionDir,
+} from "./versions.js";
+
+export { DECK_HTML_FILE, memoryFiles };
 
 export const DECK_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
 export const PUBLISH_LIMITS = { maxFiles: 400, maxBytes: 24 * 1024 * 1024 };
-export const DECK_HTML_FILE = "deck.html";
 export const ACCESS_LIMITS = { maxGrants: 200 };
 const META_FILE = "meta.json";
-
-/**
- * @typedef {{ read(path: string): Promise<Buffer | null>, write(path: string, bytes: Buffer): Promise<void>, list(path: string): Promise<string[]>, remove(path: string): Promise<void> }} HostedFiles
- * A file store: `list` names the entries directly inside a folder (none when it is missing), and
- * `remove` deletes a file, or a folder with everything in it (nothing happens when it is missing).
- */
-
-/** In-memory files, for tests and for a server with nothing to keep. */
-export function memoryFiles() {
-  /** @type {Map<string, Buffer>} */
-  const files = new Map();
-  return {
-    files,
-    async read(path) {
-      return files.has(path) ? Buffer.from(files.get(path)) : null;
-    },
-    async write(path, bytes) {
-      files.set(path, Buffer.from(bytes));
-    },
-    async list(path) {
-      const prefix = `${path.replace(/\/$/, "")}/`;
-      const names = new Set();
-      for (const key of files.keys()) {
-        if (key.startsWith(prefix)) names.add(key.slice(prefix.length).split("/")[0]);
-      }
-      return [...names];
-    },
-    async remove(path) {
-      for (const key of [...files.keys()]) if (key === path || key.startsWith(`${path}/`)) files.delete(key);
-    },
-  };
-}
 
 export function notFound(what = "deck") {
   return new AxiError(`No such ${what}`, "NOT_FOUND", ["Call list_decks for the decks you can see"]);
@@ -108,9 +104,23 @@ function isRemovedRecord(bytes) {
   }
 }
 
-/** @param {HostedFiles} files */
+const metaBytes = (meta) => Buffer.from(`${JSON.stringify(meta, null, 2)}\n`);
+
+/** The error for a write that lost to another writer: nothing was overwritten. */
+function lostRace() {
+  return new AxiError(
+    "Someone else changed this deck while your change was being made, so nothing was written. Read the deck again, then repeat the change if it still applies.",
+    "CONFLICT",
+  );
+}
+
+/**
+ * @param {import("./files.js").HostedFiles} files
+ * @param {{ now?: () => Date, maxEvents?: number }} [options]
+ */
 export function createDeckStore(files, { now = () => new Date(), maxEvents = COMMENT_LIMITS.maxEvents } = {}) {
-  /** @type {Map<string, { meta: any, html: string, slides: ReturnType<typeof readPublishedSlides> | null, events: any[], lastSeq: number, threads: Map<string, any> | null }>} */
+  assertHostedFiles(files);
+  /** @type {Map<string, { meta: any, tag: string, html: string, list: Map<string, import("./versions.js").StoredFile>, slides: ReturnType<typeof readPublishedSlides> | null, events: any[], lastSeq: number, threads: Map<string, any> | null }>} */
   const decks = new Map();
   /** @type {Promise<unknown>} */
   let queue = Promise.resolve();
@@ -125,10 +135,75 @@ export function createDeckStore(files, { now = () => new Date(), maxEvents = COM
     return run;
   };
 
-  async function readCurrent(meta) {
-    const version = meta.versions.at(-1);
-    const bytes = await files.read(`decks/${meta.id}/v${version.version}/${DECK_HTML_FILE}`);
-    return bytes ? bytes.toString("utf8") : "";
+  /**
+   * The files of one version, as its list says. A version written before lists existed holds all
+   * its files in its own folder, so its list is made by reading that folder.
+   * @returns {Promise<Map<string, import("./versions.js").StoredFile>>}
+   */
+  async function readList(id, record) {
+    const dir = versionDir(record);
+    const stored = await files.read(`decks/${id}/${dir}/${FILE_LIST}`);
+    const decoded = stored ? decodeFileList(stored) : null;
+    if (decoded) return decoded;
+    const list = new Map();
+    const walk = async (folder, prefix) => {
+      for (const name of await files.list(folder)) {
+        const bytes = await files.read(`${folder}/${name}`);
+        const relative = prefix ? `${prefix}/${name}` : name;
+        if (bytes) list.set(relative, { dir, bytes: bytes.length, sha256: sha256Of(bytes) });
+        else await walk(`${folder}/${name}`, relative);
+      }
+    };
+    await walk(`decks/${id}/${dir}`, "");
+    return list;
+  }
+
+  const storedPath = (id, list, path) => {
+    const file = list.get(path);
+    return file ? `decks/${id}/${file.dir}/${path}` : null;
+  };
+
+  /** One deck's record and current version, read from the files. Null when it is not there or was removed. */
+  async function loadEntry(id) {
+    const tagged = await files.readTagged(`decks/${id}/${META_FILE}`);
+    if (!tagged) return null;
+    const meta = JSON.parse(tagged.bytes.toString("utf8"));
+    if (meta?.id !== id || !meta.versions?.length) return null;
+    if (meta.removed_at) {
+      await purge(id).catch(() => {});
+      return null;
+    }
+    const { events, lastSeq } = await readEvents(id);
+    const list = await readList(id, meta.versions.at(-1));
+    const bytes = await files.read(storedPath(id, list, DECK_HTML_FILE) ?? `decks/${id}/none`);
+    return {
+      meta,
+      tag: tagged.tag,
+      html: bytes ? bytes.toString("utf8") : "",
+      list,
+      slides: null,
+      events,
+      lastSeq,
+      threads: null,
+    };
+  }
+
+  /** Read a deck again from the files, as after a refused write, so the next request sees what won. */
+  async function refresh(id) {
+    const entry = await loadEntry(id).catch(() => null);
+    if (entry) decks.set(id, entry);
+    else decks.delete(id);
+  }
+
+  /** Write a deck's record with the tag it was read at; a record that moved on refuses the write. */
+  async function commitMeta(meta, expected) {
+    try {
+      return await files.writeIf(`decks/${meta.id}/${META_FILE}`, metaBytes(meta), expected);
+    } catch (error) {
+      if (!(error instanceof PreconditionFailed)) throw error;
+      await refresh(meta.id);
+      throw lostRace();
+    }
   }
 
   /**
@@ -156,7 +231,10 @@ export function createDeckStore(files, { now = () => new Date(), maxEvents = COM
     const entry = decks.get(String(id ?? ""));
     if (!entry || !can(caller, entry.meta, "read")) throw notFound();
     if (!can(caller, entry.meta, action)) {
-      throw new AxiError("Resolving or reopening a comment needs CAN_EDIT on this deck", "FORBIDDEN");
+      throw new AxiError(
+        "Resolving, reopening, claiming or releasing a comment needs CAN_EDIT on this deck",
+        "FORBIDDEN",
+      );
     }
     entry.slides ??= readPublishedSlides(entry.html);
     return entry;
@@ -186,17 +264,52 @@ export function createDeckStore(files, { now = () => new Date(), maxEvents = COM
     if (entry.events.length >= maxEvents) {
       throw new AxiError(`A deck holds at most ${maxEvents} comment records`, "VALIDATION_ERROR");
     }
-    const seq = entry.lastSeq + 1;
-    const event = { seq, type, at: now().toISOString(), by: principalKey(by.principal), ...fields };
-    const file = eventPath(entry.meta.id, seq);
-    if ((await files.read(file)) !== null) {
-      throw new AxiError("A comment record is already there; refusing to overwrite it", "SERVER_ERROR");
+    // Another instance may have taken the next number: the create-only write refuses, the events
+    // already in the files are read, and the next free number is tried.
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const seq = entry.lastSeq + 1;
+      const event = { seq, type, at: now().toISOString(), by: principalKey(by.principal), ...fields };
+      try {
+        await files.writeIf(eventPath(entry.meta.id, seq), Buffer.from(`${JSON.stringify(event, null, 2)}\n`), null);
+      } catch (error) {
+        if (!(error instanceof PreconditionFailed)) throw error;
+        await syncEvents(entry);
+        continue;
+      }
+      entry.events.push(event);
+      entry.lastSeq = seq;
+      entry.threads = null;
+      return event;
     }
-    await files.write(file, Buffer.from(`${JSON.stringify(event, null, 2)}\n`));
-    entry.events.push(event);
-    entry.lastSeq = seq;
+    throw new AxiError("Could not find a free comment record number; try again", "SERVER_ERROR");
+  }
+
+  /** Read comment records another instance wrote since this one last looked. */
+  async function syncEvents(entry) {
+    const id = entry.meta.id;
+    const names = (await files.list(`decks/${id}/comments`)).filter((name) => (eventSeqOf(name) ?? 0) > entry.lastSeq);
+    for (const name of names) {
+      const bytes = await files.read(`decks/${id}/comments/${name}`);
+      const event = bytes ? parseEvent(bytes) : null;
+      if (event && event.seq === eventSeqOf(name)) entry.events.push(event);
+    }
+    entry.lastSeq = Math.max(entry.lastSeq, ...names.map((name) => eventSeqOf(name)));
     entry.threads = null;
-    return event;
+  }
+
+  /**
+   * A claimed comment belongs to the agent that took it up until it resolves or releases it, or
+   * the claim goes stale; the deck's managers may always step in.
+   */
+  function refuseOthersClaim(entry, thread, caller) {
+    const claim = thread.claim;
+    if (!claim || writtenBy({ author: claim.by }, caller.principal) || can(caller, entry.meta, "manage")) return;
+    if (now().getTime() - Date.parse(claim.at) >= CLAIM_STALE_MS) return;
+    throw new AxiError(
+      `Comment ${thread.comment_id} is being worked on by ${claim.signed} since ${claim.at}`,
+      "CONFLICT",
+      ["Leave it to them, or ask a manager of the deck to release it"],
+    );
   }
 
   /** The slide a comment names, as it was in the version being commented on. */
@@ -218,6 +331,96 @@ export function createDeckStore(files, { now = () => new Date(), maxEvents = COM
     return { slide_id: record.slide_id, slide_hash: record.hash, slide_title: title };
   }
 
+  /** The deck as it stands, for a caller who may change it (CAN_EDIT on a hosted deck). */
+  function working(caller, id) {
+    const entry = editable(caller, id);
+    return {
+      meta: entry.meta,
+      html: entry.html,
+      slides: entry.slides,
+      readFile: async (path) => {
+        const stored = storedPath(entry.meta.id, entry.list, path);
+        return stored ? files.read(stored) : null;
+      },
+    };
+  }
+
+  /** A hosted deck the caller may change: unseen is "no such deck", seen but read-only is refused. */
+  function editable(caller, id) {
+    const entry = decks.get(String(id ?? ""));
+    if (!entry || !can(caller, entry.meta, "read")) throw notFound();
+    if (!can(caller, entry.meta, "publish")) {
+      throw new AxiError(
+        "Reading the whole deck, changing it and its versions need CAN_EDIT on this deck",
+        "FORBIDDEN",
+      );
+    }
+    if (entry.meta.source !== "hosted") {
+      throw new AxiError(
+        "This deck's source is its owner's local folder, so the app does not change it",
+        "VALIDATION_ERROR",
+        ["The owner can make the app its source with `deck hosted adopt`"],
+      );
+    }
+    entry.slides ??= readPublishedSlides(entry.html);
+    return entry;
+  }
+
+  /**
+   * Write one new version and make it current. The version's files go into a folder of their own
+   * first, then the deck's record is written conditionally against the tag it was read at: that
+   * write is the commit, so a deck changed meanwhile by another writer refuses it and keeps its
+   * newest version. Anything written before a refusal is unreferenced and never read.
+   * @returns {Promise<{ meta: any, record: any, slides: ReturnType<typeof readPublishedSlides>, version: number }>}
+   */
+  async function commitVersion({
+    entry,
+    meta,
+    caller,
+    html,
+    replace,
+    drop,
+    previous,
+    action,
+    note,
+    touches = [],
+    restoredFrom = undefined,
+  }) {
+    const slides = readPublishedSlides(html);
+    if (!slides.length) throw new AxiError("The change would leave the deck with no slides", "VALIDATION_ERROR");
+    const version = (meta.versions.at(-1)?.version ?? 0) + 1;
+    const dir = newVersionDir(version);
+    const list = new Map(previous ?? []);
+    for (const path of drop) list.delete(path);
+    const put = async (path, bytes) => {
+      await files.writeIf(`decks/${meta.id}/${dir}/${path}`, bytes, null);
+      list.set(path, { dir, bytes: bytes.length, sha256: sha256Of(bytes) });
+    };
+    for (const [path, bytes] of replace) if (path !== DECK_HTML_FILE) await put(path, bytes);
+    await put(DECK_HTML_FILE, Buffer.from(html));
+    await files.writeIf(`decks/${meta.id}/${dir}/${FILE_LIST}`, encodeFileList(list), null);
+
+    const before = entry ? (entry.slides ??= readPublishedSlides(entry.html)) : [];
+    const records = slideRecords(slides);
+    const record = {
+      version,
+      dir,
+      published_at: now().toISOString(),
+      published_by: principalKey(caller.principal),
+      action,
+      note,
+      touched: slidesTouched(slideRecords(before), records, touches).slice(0, 100),
+      slides: records,
+      ...(restoredFrom ? { restored_from: restoredFrom } : {}),
+    };
+    const next = { ...meta, versions: [...meta.versions, record] };
+    const tag = await commitMeta(next, entry?.tag ?? null);
+    // A new version keeps every comment: only the deck's own records change.
+    if (entry) Object.assign(entry, { meta: next, tag, html, slides, list });
+    else decks.set(meta.id, { meta: next, tag, html, slides, list, events: [], lastSeq: 0, threads: null });
+    return { meta: next, record, slides, version };
+  }
+
   /**
    * Delete everything a removed deck left in storage, its record last so a failure part way is
    * found and finished again by the record that is still there.
@@ -236,17 +439,9 @@ export function createDeckStore(files, { now = () => new Date(), maxEvents = COM
       decks.clear();
       for (const id of await files.list("decks")) {
         if (!DECK_ID_PATTERN.test(id)) continue;
-        const bytes = await files.read(`decks/${id}/meta.json`);
-        if (!bytes) continue;
         try {
-          const meta = JSON.parse(bytes.toString("utf8"));
-          if (meta?.id !== id || !meta.versions?.length) continue;
-          if (meta.removed_at) {
-            await purge(id).catch(() => {});
-            continue;
-          }
-          const { events, lastSeq } = await readEvents(id);
-          decks.set(id, { meta, html: await readCurrent(meta), slides: null, events, lastSeq, threads: null });
+          const entry = await loadEntry(id);
+          if (entry) decks.set(id, entry);
         } catch {
           // A damaged record hides one deck; the rest still load.
         }
@@ -282,22 +477,44 @@ export function createDeckStore(files, { now = () => new Date(), maxEvents = COM
       const entry = decks.get(String(id ?? ""));
       if (!entry || !can(caller, entry.meta, "read")) throw notFound();
       const clean = assertDeckFilePath(path);
-      const bytes = await files.read(`decks/${entry.meta.id}/v${entry.meta.versions.at(-1).version}/${clean}`);
+      const stored = storedPath(entry.meta.id, entry.list, clean);
+      const bytes = stored ? await files.read(stored) : null;
       if (!bytes) throw new AxiError("No such file", "NOT_FOUND");
       return bytes;
     },
 
     /**
-     * Publish a version. A new id makes the caller its owner; an existing one needs CAN_EDIT, and
-     * changing its grants needs CAN_MANAGE. A caller who cannot see the deck is told it does not
-     * exist, the same answer as for a missing deck.
-     * @param {{ caller: { principal: string, name?: string }, id: string, files: { path: string, bytes: Buffer }[], grants?: { principal: string, level: string }[], title?: string }} request
+     * The files of a deck's newest version, with their sizes and hashes, for a caller who may
+     * read it: what `deck hosted pull` compares its folder against.
+     * @param {{ principal: string, groups?: string[] } | null} caller
+     * @param {string} id
      */
-    publish({ caller, id, files: published, grants = [], title }) {
+    manifest(caller, id) {
+      const entry = decks.get(String(id ?? ""));
+      if (!entry || !can(caller, entry.meta, "read")) throw notFound();
+      const record = entry.meta.versions.at(-1);
+      return {
+        deck: entry.meta.id,
+        version: record.version,
+        source: entry.meta.source ?? "local",
+        files: [...entry.list].sort().map(([path, file]) => ({ path, bytes: file.bytes, sha256: file.sha256 })),
+      };
+    },
+
+    /**
+     * Publish a version of the whole deck. A new id makes the caller its owner; an existing one
+     * needs CAN_EDIT, and changing its grants needs CAN_MANAGE. A caller who cannot see the deck
+     * is told it does not exist, the same answer as for a missing deck. With `adopt`, the app
+     * becomes the deck's source: from then on the deck changes only through `change` and
+     * `restoreVersion`, and a whole-deck publish is refused.
+     * @param {{ caller: { principal: string, name?: string }, id: string, files: { path: string, bytes: Buffer }[], grants?: { principal: string, level: string }[], title?: string, adopt?: boolean, note?: string }} request
+     */
+    publish({ caller, id, files: published, grants = [], title, adopt = false, note }) {
       return serial(async () => {
         if (!caller?.principal) throw new AxiError("Publishing needs a signed-in caller", "AUTH_ERROR");
         const deckId = assertDeckId(id);
-        const existing = decks.get(deckId)?.meta ?? null;
+        const entry = decks.get(deckId) ?? null;
+        const existing = entry?.meta ?? null;
         if (!existing) {
           // A removal that failed part way leaves files behind that a new deck must never inherit.
           const left = await files.read(`decks/${deckId}/${META_FILE}`);
@@ -306,6 +523,21 @@ export function createDeckStore(files, { now = () => new Date(), maxEvents = COM
         if (existing && !can(caller, existing, "read")) throw notFound();
         if (existing && !can(caller, existing, "publish")) {
           throw new AxiError("Publishing a new version needs CAN_EDIT on this deck", "FORBIDDEN");
+        }
+        if (existing?.source === "hosted") {
+          throw new AxiError(
+            adopt
+              ? "This deck is already hosted: the app holds its source"
+              : "This deck's source is the app, so a whole-deck publish would overwrite other people's slide edits",
+            "VALIDATION_ERROR",
+            ["Read it with `deck hosted pull`, and change it with the app's apply_ops and write_slide tools"],
+          );
+        }
+        if (existing && adopt && !can(caller, existing, "manage")) {
+          throw new AxiError(
+            "Making the app a deck's source needs CAN_MANAGE on this deck: its owner's folder stops being the source",
+            "FORBIDDEN",
+          );
         }
         if (existing && grants.length && !can(caller, existing, "manage")) {
           throw new AxiError("Changing who has access needs CAN_MANAGE on this deck", "FORBIDDEN");
@@ -329,34 +561,197 @@ export function createDeckStore(files, { now = () => new Date(), maxEvents = COM
         const html = deckFile.bytes.toString("utf8");
         const slides = readPublishedSlides(html);
         if (!slides.length) throw new AxiError("The deck has no slides", "VALIDATION_ERROR");
+        if (adopt && slides.some((slide) => !slide.slide_id)) {
+          throw new AxiError(
+            "Every slide needs a data-slide-id before the app can hold the deck: edits and comments name slides by it",
+            "VALIDATION_ERROR",
+            ["Run `deck stamp-ids <deck>`, then adopt again"],
+          );
+        }
 
         const owner = existing?.owner ?? principalKey(caller.principal);
         // Checked before anything is written, so a refused publish leaves no version behind.
         const nextGrants = boundedGrants(owner, existing?.grants, grants);
-        const version = (existing?.versions.at(-1)?.version ?? 0) + 1;
-        for (const file of published) await files.write(`decks/${deckId}/v${version}/${file.path}`, file.bytes);
-        const meta = {
-          id: deckId,
-          title: String(title || publishedDeckTitle(html, slides)).slice(0, 200),
-          owner,
-          grants: nextGrants,
-          ...(existing?.open_to_app ? { open_to_app: existing.open_to_app } : {}),
-          versions: [
-            ...(existing?.versions ?? []),
-            {
-              version,
-              published_at: now().toISOString(),
-              published_by: principalKey(caller.principal),
-              slides: slides.map((slide) => ({ slide_id: slide.slide_id, hash: slide.hash, title: slide.title })),
-            },
-          ],
+        const { replace, drop } = diffFiles(
+          entry?.list ?? null,
+          published.filter((file) => file.path !== DECK_HTML_FILE),
+        );
+        const committed = await commitVersion({
+          entry,
+          meta: {
+            id: deckId,
+            title: String(title || publishedDeckTitle(html, slides)).slice(0, 200),
+            owner,
+            grants: nextGrants,
+            ...(existing?.open_to_app ? { open_to_app: existing.open_to_app } : {}),
+            ...(adopt ? { source: "hosted" } : {}),
+            versions: existing?.versions ?? [],
+          },
+          caller,
+          html,
+          replace,
+          drop,
+          previous: entry?.list ?? null,
+          action: adopt ? "adopt" : "publish",
+          note: cleanNote(note, adopt ? "Adopted from a local deck" : "Published a copy"),
+        });
+        return { meta: committed.meta, slides: committed.slides, version: committed.version, created: !existing };
+      });
+    },
+
+    /**
+     * Change a hosted deck. The change is made by `produce`, which is given the deck as it is now
+     * and returns the new deck document (and any other file it changed). Before it runs, every
+     * slide in `touches` must still hash the way the agent read it (`base`, slide id to hash): a
+     * slide that changed or went since is refused, and a slide with no hash given is refused too,
+     * so an edit is never made on a guess. Slides the change does not touch may have changed
+     * since, which is why edits to different slides never collide. Writes run one at a time in
+     * the order they arrive. Needs CAN_EDIT.
+     * @param {{
+     *   caller: { principal: string, groups?: string[] } | null, deck: string, action: string,
+     *   touches?: string[], base?: Record<string, string>, note?: string,
+     *   produce: (current: { html: string, slides: any[], readFile: (path: string) => Promise<Buffer | null> }) => Promise<{ html: string, files?: Map<string, Buffer>, summary?: string, report?: any }> | { html: string, files?: Map<string, Buffer>, summary?: string, report?: any },
+     * }} request
+     */
+    change({ caller, deck, action, touches = [], base = {}, note, produce }) {
+      return serial(async () => {
+        const entry = editable(caller, deck);
+        const current = entry.slides ?? readPublishedSlides(entry.html);
+        entry.slides = current;
+        const stale = [];
+        for (const id of touches) {
+          const wanted = base?.[id];
+          const slide = current.find((candidate) => candidate.slide_id === id);
+          if (typeof wanted !== "string" || !wanted) {
+            throw new AxiError(
+              `Slide ${id} needs the hash you read it at (base.${id}); read the deck or the slide first`,
+              "VALIDATION_ERROR",
+            );
+          }
+          if (!slide) stale.push({ slide_id: id, current_hash: null, state: "deleted or never there" });
+          else if (slide.hash !== wanted)
+            stale.push({ slide_id: id, current_hash: slide.hash, state: `changed (now ${slide.hash})` });
+        }
+        if (stale.length) {
+          const error = new AxiError(
+            `Not changed: ${stale.map((slide) => `slide ${slide.slide_id} ${slide.state}`).join(", ")} since you read it. Read it again and repeat the change if it still applies.`,
+            "CONFLICT",
+          );
+          throw error;
+        }
+        const readFile = async (path) => {
+          const stored = storedPath(entry.meta.id, entry.list, path);
+          return stored ? files.read(stored) : null;
         };
-        await files.write(`decks/${deckId}/${META_FILE}`, Buffer.from(`${JSON.stringify(meta, null, 2)}\n`));
-        // A new version keeps every comment: only the deck's own records change.
-        const entry = decks.get(deckId);
-        if (entry) Object.assign(entry, { meta, html, slides });
-        else decks.set(deckId, { meta, html, slides, events: [], lastSeq: 0, threads: null });
-        return { meta, slides, version, created: !existing };
+        const result = await produce({ html: entry.html, slides: current, readFile });
+        const changedFiles = [...(result.files ?? new Map())].filter(
+          ([path, bytes]) => entry.list.get(path)?.sha256 !== sha256Of(bytes),
+        );
+        const unchanged = result.html === entry.html && changedFiles.length === 0;
+        if (unchanged) {
+          return { unchanged: true, version: entry.meta.versions.at(-1).version, touched: [], report: result.report };
+        }
+        const committed = await commitVersion({
+          entry,
+          meta: { ...entry.meta },
+          caller,
+          html: result.html,
+          replace: new Map(changedFiles),
+          drop: new Set(),
+          previous: entry.list,
+          action,
+          note: cleanNote(note, result.summary ?? action),
+          touches,
+        });
+        return {
+          unchanged: false,
+          version: committed.version,
+          touched: committed.record.touched,
+          slides: committed.slides.length,
+          report: result.report,
+        };
+      });
+    },
+
+    /**
+     * The deck as it stands (its document, slides with their hashes, and a reader for its other
+     * files) for a caller who may change it. Needs CAN_EDIT on a hosted deck.
+     * @param {{ principal: string, groups?: string[] } | null} caller
+     * @param {string} id
+     */
+    workingCopy: (caller, id) => working(caller, id),
+
+    /**
+     * The versions of a deck, newest first: who made each, when, what it did and which slides it
+     * touched. Needs CAN_EDIT.
+     * @param {{ principal: string, groups?: string[] } | null} caller
+     * @param {string} id
+     * @param {{ limit?: number }} [options]
+     */
+    listVersions(caller, id, { limit = 50 } = {}) {
+      const entry = editable(caller, id);
+      const max = Number.isInteger(limit) && limit > 0 ? Math.min(limit, 500) : 50;
+      const all = entry.meta.versions;
+      return {
+        deck: entry.meta.id,
+        version: all.at(-1).version,
+        total: all.length,
+        versions: all
+          .slice(-max)
+          .reverse()
+          .map((record) => describeVersion(record)),
+      };
+    },
+
+    /**
+     * Go back to the deck as an earlier version had it, as a new version: nothing is deleted, so
+     * the restore can be undone by restoring the version before it. `baseVersion`, when given,
+     * must still be the newest version. Needs CAN_EDIT on a hosted deck.
+     * @param {{ caller: { principal: string, groups?: string[] } | null, deck: string, version: number | string, baseVersion?: number | string, note?: string }} request
+     */
+    restoreVersion({ caller, deck, version, baseVersion, note }) {
+      return serial(async () => {
+        const entry = editable(caller, deck);
+        const latest = entry.meta.versions.at(-1).version;
+        const wanted = Number(version);
+        const record = entry.meta.versions.find((candidate) => candidate.version === wanted);
+        if (!Number.isInteger(wanted) || !record) {
+          throw new AxiError(`No version ${version}; this deck is at version ${latest}`, "VALIDATION_ERROR", [
+            "Call list_versions for the versions",
+          ]);
+        }
+        if (baseVersion !== undefined && baseVersion !== null && Number(baseVersion) !== latest) {
+          throw new AxiError(
+            `The deck is at version ${latest}, not ${baseVersion}; someone changed it since you looked`,
+            "CONFLICT",
+          );
+        }
+        if (wanted === latest) {
+          return { unchanged: true, version: latest, touched: [] };
+        }
+        const list = await readList(entry.meta.id, record);
+        const bytes = await files.read(
+          storedPath(entry.meta.id, list, DECK_HTML_FILE) ?? `decks/${entry.meta.id}/none`,
+        );
+        if (!bytes) throw new AxiError(`Version ${wanted} has no ${DECK_HTML_FILE} to restore`, "SERVER_ERROR");
+        const committed = await commitVersion({
+          entry,
+          meta: { ...entry.meta },
+          caller,
+          html: bytes.toString("utf8"),
+          replace: new Map(),
+          drop: new Set(),
+          previous: list,
+          action: "restore",
+          note: cleanNote(note, `Restored version ${wanted}`),
+          restoredFrom: wanted,
+        });
+        return {
+          unchanged: false,
+          version: committed.version,
+          touched: committed.record.touched,
+          restored_from: wanted,
+        };
       });
     },
 
@@ -392,7 +787,7 @@ export function createDeckStore(files, { now = () => new Date(), maxEvents = COM
           if (open) meta.open_to_app = open;
           else delete meta.open_to_app;
         }
-        await files.write(`decks/${meta.id}/${META_FILE}`, Buffer.from(`${JSON.stringify(meta, null, 2)}\n`));
+        entry.tag = await commitMeta(meta, entry.tag);
         entry.meta = meta;
         return { ...describeAccess(meta), revoked: taken.removed, not_granted: taken.absent };
       });
@@ -408,10 +803,7 @@ export function createDeckStore(files, { now = () => new Date(), maxEvents = COM
       return serial(async () => {
         const entry = managed(caller, deck);
         const id = entry.meta.id;
-        await files.write(
-          `decks/${id}/${META_FILE}`,
-          Buffer.from(`${JSON.stringify({ ...entry.meta, removed_at: now().toISOString() }, null, 2)}\n`),
-        );
+        await commitMeta({ ...entry.meta, removed_at: now().toISOString() }, entry.tag);
         decks.delete(id);
         // The deck is gone for every caller already; a failure here is cleanup that repeats later.
         const cleanup = await purge(id).then(
@@ -470,12 +862,90 @@ export function createDeckStore(files, { now = () => new Date(), maxEvents = COM
       return serial(async () => {
         const entry = commentable(caller, deck, "resolve");
         const thread = threadOf(entry, commentId);
-        if (thread.status !== "open")
+        if (thread.status === "resolved")
           throw new AxiError(`Comment ${thread.comment_id} is already resolved`, "VALIDATION_ERROR");
+        refuseOthersClaim(entry, thread, caller);
         const text = cleanText(note, { optional: true });
         await append(entry, "resolve", caller, { comment_id: thread.comment_id, ...(text ? { text } : {}) });
         return describe(entry, threadOf(entry, thread.comment_id));
       });
+    },
+
+    /**
+     * Take a comment up: it is marked as being worked on and signed with whose agent took it
+     * (`agent` is the agent's own name, optional). Taking it again as the same person renews the
+     * claim's time; a comment another person's agent holds is refused until that claim goes stale.
+     * Needs CAN_EDIT.
+     * @param {{ caller: { principal: string } | null, deck: string, comment_id: string, agent?: string }} request
+     */
+    claimComment({ caller, deck, comment_id: commentId, agent }) {
+      return serial(async () => {
+        const entry = commentable(caller, deck, "resolve");
+        const thread = threadOf(entry, commentId);
+        if (thread.status === "resolved") {
+          throw new AxiError(`Comment ${thread.comment_id} is already resolved`, "VALIDATION_ERROR");
+        }
+        const own = thread.claim && writtenBy({ author: thread.claim.by }, caller.principal);
+        if (thread.claim && !own && now().getTime() - Date.parse(thread.claim.at) < CLAIM_STALE_MS) {
+          throw new AxiError(
+            `Comment ${thread.comment_id} is being worked on by ${thread.claim.signed} since ${thread.claim.at}`,
+            "CONFLICT",
+            ["Leave it to them; a claim can be taken over after two hours"],
+          );
+        }
+        // The holder claiming again renews the claim, so work that runs past two hours is not taken over.
+        const label = cleanAgentLabel(agent) ?? (own ? thread.claim.agent : undefined);
+        await append(entry, "claim", caller, { comment_id: thread.comment_id, ...(label ? { agent: label } : {}) });
+        return describe(entry, threadOf(entry, thread.comment_id));
+      });
+    },
+
+    /**
+     * Give a claim up, so the comment is open for any agent again. The agent that holds it, a
+     * manager of the deck, or anyone once the claim is stale may release it. Needs CAN_EDIT.
+     * @param {{ caller: { principal: string } | null, deck: string, comment_id: string }} request
+     */
+    releaseComment({ caller, deck, comment_id: commentId }) {
+      return serial(async () => {
+        const entry = commentable(caller, deck, "resolve");
+        const thread = threadOf(entry, commentId);
+        if (thread.status !== "claimed") {
+          throw new AxiError(`Comment ${thread.comment_id} is not being worked on`, "VALIDATION_ERROR");
+        }
+        refuseOthersClaim(entry, thread, caller);
+        await append(entry, "release", caller, { comment_id: thread.comment_id });
+        return describe(entry, threadOf(entry, thread.comment_id));
+      });
+    },
+
+    /**
+     * Wait for a comment nobody has taken up. Answers at once when there is one, else waits up to
+     * `timeoutMs` (checking the files for comments another instance wrote), and answers with none
+     * when the time is up. Needs CAN_VIEW; the caller's access is checked again on every look.
+     * @param {{ principal: string, groups?: string[] } | null} caller
+     * @param {{ deck: string, timeoutMs?: number, tickMs?: number, syncMs?: number }} request
+     */
+    async waitForOpenComments(caller, { deck, timeoutMs = 20_000, tickMs = 500, syncMs = 5_000 }) {
+      const deadline = Date.now() + Math.max(0, timeoutMs);
+      let synced = Date.now();
+      for (;;) {
+        const entry = commentable(caller, deck, "read");
+        const open = [...threadsOf(entry).values()].filter((thread) => thread.status === "open");
+        if (open.length || Date.now() >= deadline) {
+          return {
+            deck: entry.meta.id,
+            version: entry.meta.versions.at(-1).version,
+            comments: open.map((thread) => describe(entry, thread)),
+          };
+        }
+        await new Promise((resolve) => setTimeout(resolve, tickMs));
+        if (Date.now() - synced >= syncMs) {
+          synced = Date.now();
+          // Through the queue: append's write and its push of the event must not interleave with a
+          // sync, or the sync reads the new file first and the event is held twice.
+          await serial(() => syncEvents(commentable(caller, deck, "read")));
+        }
+      }
     },
 
     /**
@@ -533,13 +1003,17 @@ export function createDeckStore(files, { now = () => new Date(), maxEvents = COM
       };
     },
 
-    /** Open comments in a deck, in total, flagged and per slide id. Needs CAN_VIEW. */
+    /**
+     * Comments not yet resolved in a deck, in total (`open`, claimed ones included), how many of
+     * those are claimed, how many are flagged, and per slide id. Needs CAN_VIEW.
+     */
     commentCounts(caller, deck) {
       const entry = commentable(caller, deck, "read");
-      const counts = { open: 0, flagged: 0, by_slide: /** @type {Record<string, number>} */ ({}) };
+      const counts = { open: 0, claimed: 0, flagged: 0, by_slide: /** @type {Record<string, number>} */ ({}) };
       for (const thread of threadsOf(entry).values()) {
-        if (thread.status !== "open") continue;
+        if (thread.status === "resolved") continue;
         counts.open += 1;
+        if (thread.status === "claimed") counts.claimed += 1;
         if (describe(entry, thread).flagged) counts.flagged += 1;
         counts.by_slide[thread.slide_id] = (counts.by_slide[thread.slide_id] ?? 0) + 1;
       }
