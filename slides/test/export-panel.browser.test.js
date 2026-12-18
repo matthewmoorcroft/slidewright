@@ -50,6 +50,29 @@ async function withServer(t) {
     detectTailscale: null,
   });
   const browser = await launchBrowser();
+  // A finished export downloads its file. Without a download folder of the test's own, Chrome
+  // saves it in the user's Downloads folder, and closing Chrome while that download is still
+  // writing never returns, so the test hangs in teardown.
+  const downloadDir = path.join(dir, "downloads");
+  mkdirSync(downloadDir);
+  const cdp = await browser.target().createCDPSession();
+  /** @type {string[]} */
+  const downloaded = [];
+  /** @type {Array<() => void>} */
+  const waiting = [];
+  const names = new Map();
+  cdp.on("Browser.downloadWillBegin", (event) => names.set(event.guid, event.suggestedFilename));
+  cdp.on("Browser.downloadProgress", (event) => {
+    if (event.state !== "completed") return;
+    downloaded.push(names.get(event.guid));
+    for (const wake of waiting.splice(0)) wake();
+  });
+  await cdp.send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: downloadDir, eventsEnabled: true });
+  /** Resolves once `count` downloads have finished writing. */
+  const downloads = async (count) => {
+    while (downloaded.length < count) await new Promise((resolve) => waiting.push(() => resolve(undefined)));
+    return downloaded.slice(0, count);
+  };
   t.after(async () => {
     await browser.close();
     await server.close();
@@ -57,7 +80,7 @@ async function withServer(t) {
   });
   const page = await browser.newPage();
   await page.setViewport({ width: 1280, height: 900 });
-  return { page, base: `http://127.0.0.1:${server.port}`, id: deckIdFor(deckDir) };
+  return { page, base: `http://127.0.0.1:${server.port}`, id: deckIdFor(deckDir), downloads };
 }
 
 const panelState = (page) =>
@@ -80,7 +103,7 @@ test(
   "the Edit page exports in a panel over the deck, with native animations by default",
   { skip: !runBrowserE2e, timeout: 240_000 },
   async (t) => {
-    const { page, base, id } = await withServer(t);
+    const { page, base, id, downloads } = await withServer(t);
     // The session page keeps a live connection open, so wait for the panel's script, not for load.
     await page.goto(`${base}/deck/${id}/edit`, { waitUntil: "domcontentloaded" });
     // The Edit page's loading gate covers it until the deck has rendered.
@@ -129,6 +152,7 @@ test(
     const reopened = await panelState(page);
     assert.equal(reopened.open, true);
     assert.match(reopened.text, /No animations/, "the panel keeps its last result");
+    assert.deepEqual(await downloads(2), ["Panel deck.pptx", "Panel deck.pptx"], "each export downloads its file");
   },
 );
 
@@ -136,7 +160,7 @@ test(
   "an old Export page link opens the panel on the Edit page and starts nothing; a library card exports in place",
   { skip: !runBrowserE2e, timeout: 240_000 },
   async (t) => {
-    const { page, base, id } = await withServer(t);
+    const { page, base, id, downloads } = await withServer(t);
     await page.goto(`${base}/deck/${id}/export?format=gslides`, { waitUntil: "domcontentloaded" });
     await page.waitForSelector("[data-export-panel]:not([hidden])");
     assert.match(page.url(), /\/session\/[0-9a-f]+$/, "the export parameter is gone from the address");
@@ -156,5 +180,6 @@ test(
     );
     assert.equal(new URL(page.url()).pathname, "/", "the library stays");
     assert.match((await panelState(page)).text, /PDF ready.*2 pages/s);
+    assert.deepEqual(await downloads(1), ["Panel deck.pdf"], "the export downloads its file");
   },
 );
