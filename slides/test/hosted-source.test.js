@@ -575,7 +575,7 @@ test("a review copy stays viewable with a notice, and only its owner's publish m
   assert.equal(done.version, 2);
   assert.equal(store.manifest(OWNER, ID).source, "hosted");
   assert.equal(store.manifest(OWNER, ID).notice, undefined, "the notice goes with the review copy");
-  assert.equal(store.listComments(VIEWER, { deck: ID, status: "all" }).comments[0].comment_id, comment.comment_id);
+  assert.equal(store.listComments(VIEWER, { deck: ID, status: "all", all: true }).comments[0].comment_id, comment.comment_id);
   const [first] = slidesOf(store, ANNA);
   assert.equal((await skip(store, ANNA, first)).version, 3, "editors can now change it");
 });
